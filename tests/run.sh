@@ -73,7 +73,11 @@ shift
 src="" ; typeset -A env
 while (( $# )); do
   case "$1" in
-    -v) src="${2%%:/out}"; shift ;;
+    # Like docker: -v splits on ':', --mount is one CSV record.
+    -v) src="${2%%:/out}"; [[ "$src" != *:* ]] || { print -u2 "docker: invalid mode: /out"; exit 125; }; shift ;;
+    --mount)
+      [[ "$2" == 'type=bind,"source='*'",target=/out' ]] || exit 125
+      src="${${2#type=bind,\"source=}%\",target=/out}"; src="${src//\"\"/\"}"; shift ;;
     -e) env[${2%%=*}]="${2#*=}"; shift ;;
     --name|--user|--device|--group-add|--gpus|--entrypoint) shift ;;
     -*) ;;
@@ -270,6 +274,14 @@ else
   elif ! stub_stopped; then bad "container ran on after the signal"
   else ok; fi
 fi
+
+current="wrapper: output dir with a colon, comma and quote reaches the container"
+new_case wrapper-colon
+YT_WHISPER_OUTPUT_DIR="$case_dir/out/run 10:00,a\"b" "$ROOT_DIR/yt-whisper-docker" cpu "$URL" >"$case_dir/stdout" 2>"$case_dir/stderr"
+rc=$?
+if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
+elif [[ ! -f "$case_dir/out/run 10:00,a\"b/transcripts/Test_Title-abc123.txt" ]]; then bad "no transcript"
+else ok; fi
 
 current="wrapper: missing image fails before the download"
 new_case wrapper-no-image

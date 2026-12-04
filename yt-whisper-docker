@@ -207,7 +207,9 @@ fi
 
 stem="${downloaded:t:r}"
 rel="audio/${downloaded:t}"
-docker_args+=(-v "$out_dir:/out")
+# --mount, not -v: -v splits on ':' and breaks on a path such as out/10:00.
+# The source is one quoted CSV field, so ',' and '"' are safe as well.
+docker_args+=(--mount "type=bind,\"source=${out_dir//\"/\"\"}\",target=/out")
 docker_env=(-e REL="$rel" -e STEM="$stem" -e WHISPER_LANG="$lang")
 
 [[ -n "${YT_WHISPER_THREADS:-}" ]] && docker_env+=(-e YT_WHISPER_THREADS="$YT_WHISPER_THREADS")
