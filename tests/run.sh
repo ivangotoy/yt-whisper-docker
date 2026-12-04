@@ -54,6 +54,7 @@ if (( probe )); then
   print -r -- "${STUB_LANG:-en}"
   exit 0
 fi
+[[ -n "${STUB_DOWNLOAD_FAIL:-}" ]] && exit 1
 print -r -- "NICE $(nice)" >>"$STUB_LOG.nice"
 name="Test_Title-abc123.m4a"
 if [[ "$tmpl" == /* ]]; then final_dir="${tmpl:h}"; else final_dir="${home:-$PWD}"; fi
@@ -171,7 +172,7 @@ new_case() {
   export STUB_WHISPER_LOG="$case_dir/whisper.calls" STUB_READY="$case_dir/ready"
   : >"$STUB_LOG"; : >"$STUB_DOCKER_LOG"; : >"$STUB_WHISPER_LOG"
   rm -f -- "$STUB_READY" "$STUB_READY.done" "$STUB_READY.killed"
-  unset STUB_PROBE_SLEEP STUB_DOCKER_SLEEP STUB_WHISPER_LOG_TEXT STUB_NO_IMAGE STUB_LANG STUB_PROBE_FAIL STUB_DOWNLOAD_SLEEP STUB_WHISPER_SLEEP \
+  unset STUB_PROBE_SLEEP STUB_DOCKER_SLEEP STUB_WHISPER_LOG_TEXT STUB_NO_IMAGE STUB_LANG STUB_PROBE_FAIL STUB_DOWNLOAD_FAIL STUB_DOWNLOAD_SLEEP STUB_WHISPER_SLEEP \
     YT_WHISPER_LANG YT_WHISPER_COOKIES YT_WHISPER_COOKIES_FROM_BROWSER YT_WHISPER_KEEP_TEMP
   export PATH="$stubs:$ORIG_PATH"
 }
@@ -450,6 +451,27 @@ STUB_PIN_SHA="" PATH="$stubs/pins:$PATH" "$tree/scripts/update-pins.sh" >"$case_
 rc=$?
 if (( rc != 1 )); then bad "rc=$rc"
 elif ! cmp -s "$tree/Dockerfile" "$ROOT_DIR/Dockerfile" || ! cmp -s "$tree/Dockerfile.nvidia" "$ROOT_DIR/Dockerfile.nvidia" || ! cmp -s "$tree/README.md" "$ROOT_DIR/README.md"; then bad "files changed"
+else ok; fi
+
+current="wrapper: failed download is an error before the container step"
+new_case wrapper-download-fail
+STUB_DOWNLOAD_FAIL=1 run_wrapper cpu "$URL"
+rc=$?
+if (( rc != 1 )); then bad "rc=$rc"
+elif ! grep -q 'downloaded audio not found' "$case_dir/stderr"; then bad "$(<$case_dir/stderr)"
+elif [[ -s "$STUB_DOCKER_LOG" ]]; then bad "container ran"
+elif [[ -n "$(cd "$case_dir/out/audio" && find . -mindepth 1)" ]]; then bad "audio dir not empty"
+else ok; fi
+
+current="entrypoint: failed download is an error before ffmpeg"
+new_case entry-download-fail
+: >"$case_dir/model.bin"
+STUB_DOWNLOAD_FAIL=1 run_entry "$URL"
+rc=$?
+if (( rc != 1 )); then bad "rc=$rc"
+elif ! grep -q 'downloaded audio not found' "$case_dir/stderr"; then bad "$(<$case_dir/stderr)"
+elif [[ -s "$STUB_WHISPER_LOG" ]]; then bad "whisper ran"
+elif [[ -n "$(cd "$case_dir/out/audio" && find . -mindepth 1)" ]]; then bad "audio dir not empty"
 else ok; fi
 
 current="entrypoint: Javanese (jv) reaches whisper as jw"
