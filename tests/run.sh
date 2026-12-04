@@ -47,6 +47,7 @@ if (( probe )); then
   print -r -- "${STUB_LANG:-en}"
   exit 0
 fi
+print -r -- "NICE $(nice)" >>"$STUB_LOG.nice"
 name="Test_Title-abc123.m4a"
 if [[ "$tmpl" == /* ]]; then final_dir="${tmpl:h}"; else final_dir="${home:-$PWD}"; fi
 part_dir="${temp:-$final_dir}"
@@ -199,6 +200,14 @@ elif grep -q -- '--cookies-from-browser' "$STUB_LOG"; then bad "called: $(tr '\0
 elif (( $(grep -c '^CALL' "$STUB_LOG") != 2 )); then bad "expected 2 yt-dlp calls, got $(grep -c '^CALL' "$STUB_LOG")"
 else ok; fi
 
+
+current="wrapper: download runs at the wrapper's own priority"
+new_case wrapper-nice
+run_wrapper cpu "$URL"
+rc=$?
+if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
+elif [[ "$(<$STUB_LOG.nice)" != "NICE $(nice)" ]]; then bad "$(<$STUB_LOG.nice), test runs at $(nice)"
+else ok; fi
 
 current="wrapper: Javanese (jv/jw) reaches whisper as jw"
 new_case wrapper-jv

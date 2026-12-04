@@ -1,4 +1,7 @@
 #!/usr/bin/env zsh
+# zsh runs background jobs at nice +5 by default; yt-dlp and docker run in
+# the background here only so that a signal can stop them.
+setopt no_bg_nice
 
 norm_lang() {
   raw="$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]' | tr '_' '-')"
