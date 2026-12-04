@@ -228,6 +228,16 @@ elif (( $(grep -c '^CALL' "$STUB_LOG") != 2 )); then bad "expected 2 yt-dlp call
 elif [[ -n "$(print -rl -- "$case_dir"/out/.yt-whisper-probe.*(N))" ]]; then bad "probe file left"
 else ok; fi
 
+current="wrapper: a browser profile whose probe fails is not used"
+new_case wrapper-browser-fail
+mkdir -p "$HOME/.mozilla/firefox/abc.default"; : >"$HOME/.mozilla/firefox/abc.default/cookies.sqlite"
+STUB_PROBE_FAIL=1 run_wrapper cpu "$URL"
+rc=$?
+if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
+elif ! grep -qx 'COOKIE_SOURCE=none' "$case_dir/stdout"; then bad "$(<$case_dir/stdout)"
+elif grep -a 'after_move' "$STUB_LOG" | grep -q -- '--cookies-from-browser'; then bad "download used the browser: $(tr '\0' ' ' <"$STUB_LOG")"
+else ok; fi
+
 current="wrapper: Javanese (jv/jw) reaches whisper as jw"
 new_case wrapper-jv
 STUB_LANG=jv run_wrapper cpu "$URL"
