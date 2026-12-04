@@ -328,6 +328,13 @@ rc=$?
 if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
 else ok; fi
 
+current="Dockerfile and Dockerfile.nvidia carry the same pins"
+pins() { grep -E '^ARG (WHISPER_CPP_REF|YT_WHISPER_MODEL|YT_WHISPER_MODEL_SHA256|YT_DLP_URL|YT_DLP_SHA256)=' "$1"; }
+if (( $(pins "$ROOT_DIR/Dockerfile" | wc -l) != 5 )); then bad "$(pins "$ROOT_DIR/Dockerfile")"
+elif [[ "$(pins "$ROOT_DIR/Dockerfile")" != "$(pins "$ROOT_DIR/Dockerfile.nvidia")" ]]; then
+  bad "$(diff <(pins "$ROOT_DIR/Dockerfile") <(pins "$ROOT_DIR/Dockerfile.nvidia"))"
+else ok; fi
+
 current="entrypoint: Javanese (jv) reaches whisper as jw"
 new_case entry-jv
 : >"$case_dir/model.bin"
