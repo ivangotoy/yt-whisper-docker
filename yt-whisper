@@ -47,16 +47,30 @@ whisper_lang_ok() {
   return 1
 }
 
+# Only called in a subshell (a pipeline or run_child), so exec makes the
+# subshell pid the yt-dlp pid that on_signal stops.
 yt_dlp_run() {
   if [ -n "${yt_dlp_cookies_file:-}" ] && [ -n "${YT_WHISPER_COOKIES_FROM_BROWSER:-}" ]; then
-    "$yt_dlp_bin" --cookies "$yt_dlp_cookies_file" --cookies-from-browser "$YT_WHISPER_COOKIES_FROM_BROWSER" "$@"
+    exec "$yt_dlp_bin" --cookies "$yt_dlp_cookies_file" --cookies-from-browser "$YT_WHISPER_COOKIES_FROM_BROWSER" "$@"
   elif [ -n "${yt_dlp_cookies_file:-}" ]; then
-    "$yt_dlp_bin" --cookies "$yt_dlp_cookies_file" "$@"
+    exec "$yt_dlp_bin" --cookies "$yt_dlp_cookies_file" "$@"
   elif [ -n "${YT_WHISPER_COOKIES_FROM_BROWSER:-}" ]; then
-    "$yt_dlp_bin" --cookies-from-browser "$YT_WHISPER_COOKIES_FROM_BROWSER" "$@"
+    exec "$yt_dlp_bin" --cookies-from-browser "$YT_WHISPER_COOKIES_FROM_BROWSER" "$@"
   else
-    "$yt_dlp_bin" "$@"
+    exec "$yt_dlp_bin" "$@"
   fi
+}
+
+# sh runs a trap only after the foreground command ends, so the long steps run
+# in the background: the signal then interrupts wait and on_signal stops the
+# step at once instead of after a whole download or transcription.
+run_child() {
+  "$@" &
+  child=$!
+  wait "$child"
+  set -- "$?"
+  child=""
+  return "$1"
 }
 
 if [ "$#" -ne 1 ]; then
@@ -82,6 +96,7 @@ yt_dlp_cookies_file=""
 dl_tmp=""
 downloaded_file=""
 wav=""
+child=""
 yt_whisper_no_gpu_arg=""
 threads="${YT_WHISPER_THREADS:-$(nproc)}"
 if [ "${YT_WHISPER_NO_GPU:-0}" = "1" ]; then
@@ -91,6 +106,11 @@ trap 'rm -f "${yt_dlp_cookies_file:-}" 2>/dev/null; [ -z "$dl_tmp" ] || rm -rf -
 # On a signal remove the downloaded audio and partial WAV like the host
 # wrapper does, unless YT_WHISPER_KEEP_TEMP=1.
 on_signal() {
+  # TERM, not the received signal: an async child of sh ignores INT.
+  if [ -n "$child" ]; then
+    kill -TERM "$child" 2>/dev/null
+    wait "$child" 2>/dev/null
+  fi
   if [ "${YT_WHISPER_KEEP_TEMP:-0}" != "1" ]; then
     rm -f -- ${downloaded_file:+"$downloaded_file"} ${wav:+"$wav"}
   fi
@@ -203,8 +223,7 @@ fi
 # the finished file to audio/; the temp dir is removed afterwards, also on
 # failure or interrupt (-P is ignored for an absolute -o, so -o is relative).
 dl_tmp="$(mktemp -d "$audio_dir/.yt-whisper-tmp.XXXXXX")" || exit 1
-downloaded_file="$(
-  yt_dlp_run \
+run_child yt_dlp_run \
     --quiet \
     --no-warnings \
     --no-playlist \
@@ -218,8 +237,8 @@ downloaded_file="$(
     -P "home:$audio_dir" \
     -P "temp:$dl_tmp" \
     -o '%(title).180B-%(id)s.%(ext)s' \
-    -- "$url" 2>>"$log_file" | tail -n 1
-)"
+    -- "$url" >"$dl_tmp/.filepath" 2>>"$log_file"
+downloaded_file="$(tail -n 1 "$dl_tmp/.filepath")"
 rm -rf -- "$dl_tmp"
 dl_tmp=""
 
@@ -238,7 +257,7 @@ srt="$transcript_base.srt"
 
 rm -f -- "$wav" "$txt" "$srt"
 
-if ! "$ffmpeg_bin" -nostdin -hide_banner -loglevel error -y \
+if ! run_child "$ffmpeg_bin" -nostdin -hide_banner -loglevel error -y \
   -i "$downloaded_file" \
   -ar 16000 \
   -ac 1 \
@@ -249,7 +268,7 @@ if ! "$ffmpeg_bin" -nostdin -hide_banner -loglevel error -y \
   exit 1
 fi
 
-if ! "$whisper_bin" \
+if ! run_child "$whisper_bin" \
   -m "$model_file" \
   -f "$wav" \
   -l "$whisper_language" \

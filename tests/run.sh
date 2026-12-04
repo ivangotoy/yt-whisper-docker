@@ -50,8 +50,9 @@ part_dir="${temp:-$final_dir}"
 mkdir -p "$part_dir" "$final_dir"
 print -r -- "partial" >"$part_dir/$name.part"
 if [[ -n "${STUB_DOWNLOAD_SLEEP:-}" ]]; then
-  : >"$STUB_READY"
+  print -r -- $$ >"$STUB_READY"
   sleep "$STUB_DOWNLOAD_SLEEP"
+  : >"$STUB_READY.done"
   exit 1
 fi
 mv -- "$part_dir/$name.part" "$final_dir/$name"
@@ -110,8 +111,9 @@ while [ "$#" -gt 0 ]; do
 done
 printf 'LANG=%s\n' "$lang" >>"$STUB_WHISPER_LOG"
 if [ -n "${STUB_WHISPER_SLEEP:-}" ]; then
-  : >"$STUB_READY"
+  echo "$$" >"$STUB_READY"
   sleep "$STUB_WHISPER_SLEEP"
+  : >"$STUB_READY.done"
 fi
 printf 'text\n' >"$of.txt"
 : >"$of.srt"
@@ -128,6 +130,7 @@ new_case() {
   export STUB_LOG="$case_dir/yt-dlp.calls" STUB_DOCKER_LOG="$case_dir/docker.calls"
   export STUB_WHISPER_LOG="$case_dir/whisper.calls" STUB_READY="$case_dir/ready"
   : >"$STUB_LOG"; : >"$STUB_DOCKER_LOG"; : >"$STUB_WHISPER_LOG"
+  rm -f -- "$STUB_READY" "$STUB_READY.done"
   unset STUB_NO_IMAGE STUB_LANG STUB_PROBE_FAIL STUB_DOWNLOAD_SLEEP STUB_WHISPER_SLEEP \
     YT_WHISPER_LANG YT_WHISPER_COOKIES YT_WHISPER_COOKIES_FROM_BROWSER YT_WHISPER_KEEP_TEMP
   export PATH="$stubs:$ORIG_PATH"
@@ -138,6 +141,10 @@ bad() { fail=$((fail + 1)); failed+=("$current"); print -r -- "FAIL $current: $*
 
 run_wrapper() { YT_WHISPER_OUTPUT_DIR="$case_dir/out" "$ROOT_DIR/yt-whisper-docker" "$@" >"$case_dir/stdout" 2>"$case_dir/stderr"; }
 run_entry() { YT_WHISPER_OUTPUT_DIR="$case_dir/out" YT_WHISPER_MODEL_FILE="$case_dir/model.bin" "$TEST_SH" "$ROOT_DIR/yt-whisper" "$@" >"$case_dir/stdout" 2>"$case_dir/stderr"; }
+
+# stub_stopped: the stub that wrote its pid to STUB_READY is gone and never
+# got past its sleep.
+stub_stopped() { ! kill -0 "$(<$STUB_READY)" 2>/dev/null && [[ ! -e "$STUB_READY.done" ]]; }
 
 # wait_ready: wait up to 10 s for a stub to signal that it is running.
 wait_ready() {
@@ -271,10 +278,10 @@ if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
 elif ! grep -qx 'LANG=tl' "$STUB_WHISPER_LOG"; then bad "$(<$STUB_WHISPER_LOG)"
 else ok; fi
 
-current="entrypoint: SIGTERM during transcription removes audio and wav"
+current="entrypoint: SIGTERM during transcription stops whisper, removes audio and wav"
 new_case entry-signal
 : >"$case_dir/model.bin"
-STUB_WHISPER_SLEEP=2 YT_WHISPER_OUTPUT_DIR="$case_dir/out" YT_WHISPER_MODEL_FILE="$case_dir/model.bin" "$TEST_SH" "$ROOT_DIR/yt-whisper" "$URL" >"$case_dir/stdout" 2>"$case_dir/stderr" &
+STUB_WHISPER_SLEEP=5 YT_WHISPER_OUTPUT_DIR="$case_dir/out" YT_WHISPER_MODEL_FILE="$case_dir/model.bin" "$TEST_SH" "$ROOT_DIR/yt-whisper" "$URL" >"$case_dir/stdout" 2>"$case_dir/stderr" &
 pid=$!
 if ! wait_ready; then bad "stub never started"; kill $pid 2>/dev/null
 else
@@ -284,14 +291,15 @@ else
   left="$(cd "$case_dir/out" && find audio wav -type f | sort)"
   if (( rc != 143 )); then bad "rc=$rc"
   elif [[ -n "$left" ]]; then bad "left: $left"
+  elif ! stub_stopped; then bad "whisper-cli ran on after the signal"
   else ok; fi
 fi
 
 
-current="entrypoint: SIGTERM during download leaves no partial file"
+current="entrypoint: SIGTERM during download stops yt-dlp, leaves no partial file"
 new_case entry-part
 : >"$case_dir/model.bin"
-STUB_DOWNLOAD_SLEEP=3 YT_WHISPER_OUTPUT_DIR="$case_dir/out" YT_WHISPER_MODEL_FILE="$case_dir/model.bin" "$TEST_SH" "$ROOT_DIR/yt-whisper" "$URL" >"$case_dir/stdout" 2>"$case_dir/stderr" &
+STUB_DOWNLOAD_SLEEP=5 YT_WHISPER_OUTPUT_DIR="$case_dir/out" YT_WHISPER_MODEL_FILE="$case_dir/model.bin" "$TEST_SH" "$ROOT_DIR/yt-whisper" "$URL" >"$case_dir/stdout" 2>"$case_dir/stderr" &
 pid=$!
 if ! wait_ready; then bad "stub never started"; kill $pid 2>/dev/null
 else
@@ -301,6 +309,7 @@ else
   left="$(cd "$case_dir/out/audio" && find . -mindepth 1 | sort)"
   if (( rc != 143 )); then bad "rc=$rc"
   elif [[ -n "$left" ]]; then bad "left: $left"
+  elif ! stub_stopped; then bad "yt-dlp ran on after the signal"
   else ok; fi
 fi
 
