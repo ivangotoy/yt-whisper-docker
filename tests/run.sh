@@ -90,7 +90,7 @@ stem="${env[STEM]}"
 mkdir -p "$src/transcripts" "$src/logs" "$src/wav"
 print -r -- "hello" >"$src/transcripts/$stem.txt"
 : >"$src/transcripts/$stem.srt"
-print -r -- "whisper_backend_init_gpu: using Vulkan0 backend" >"$src/logs/$stem.log"
+print -r -- "${STUB_WHISPER_LOG_TEXT:-whisper_backend_init_gpu: using Vulkan0 backend}" >"$src/logs/$stem.log"
 EOF
 
 # ffmpeg and whisper-cli for the image entrypoint.
@@ -131,7 +131,7 @@ new_case() {
   export STUB_WHISPER_LOG="$case_dir/whisper.calls" STUB_READY="$case_dir/ready"
   : >"$STUB_LOG"; : >"$STUB_DOCKER_LOG"; : >"$STUB_WHISPER_LOG"
   rm -f -- "$STUB_READY" "$STUB_READY.done"
-  unset STUB_NO_IMAGE STUB_LANG STUB_PROBE_FAIL STUB_DOWNLOAD_SLEEP STUB_WHISPER_SLEEP \
+  unset STUB_WHISPER_LOG_TEXT STUB_NO_IMAGE STUB_LANG STUB_PROBE_FAIL STUB_DOWNLOAD_SLEEP STUB_WHISPER_SLEEP \
     YT_WHISPER_LANG YT_WHISPER_COOKIES YT_WHISPER_COOKIES_FROM_BROWSER YT_WHISPER_KEEP_TEMP
   export PATH="$stubs:$ORIG_PATH"
 }
@@ -237,6 +237,21 @@ rc=$?
 if (( rc != 1 )); then bad "rc=$rc"
 elif grep -q -- 'after_move' "$STUB_LOG"; then bad "download ran"
 elif ! grep -q 'could not be pulled' "$case_dir/stderr"; then bad "$(<$case_dir/stderr)"
+else ok; fi
+
+current="wrapper: nvidia run where CUDA failed to start is an error"
+new_case wrapper-nvidia-cpu
+STUB_WHISPER_LOG_TEXT=$'ggml_cuda_init: failed to initialize CUDA: no CUDA-capable device is detected\nwhisper_backend_init_gpu: no GPU found' run_wrapper nvidia "$URL"
+rc=$?
+if (( rc != 1 )); then bad "rc=$rc"
+elif ! grep -q 'CUDA backend was not verified' "$case_dir/stderr"; then bad "$(<$case_dir/stderr)"
+else ok; fi
+
+current="wrapper: nvidia run on a CUDA device passes the check"
+new_case wrapper-nvidia-gpu
+STUB_WHISPER_LOG_TEXT=$'ggml_cuda_init: found 1 CUDA devices:\nwhisper_backend_init_gpu: using CUDA0 backend' run_wrapper nvidia "$URL"
+rc=$?
+if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
 else ok; fi
 
 current="entrypoint: Javanese (jv) reaches whisper as jw"

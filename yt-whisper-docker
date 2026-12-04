@@ -234,7 +234,9 @@ if [[ "$backend" == amd ]]; then
 fi
 
 if [[ "$backend" == nvidia && "${YT_WHISPER_REQUIRE_GPU:-1}" == 1 ]]; then
-  if ! grep -Eiq 'whisper_backend_init_gpu: using CUDA|ggml_cuda|CUDA[0-9]' "$log"; then
+  # Not a bare ggml_cuda: ggml_cuda_init also logs "failed to initialize CUDA"
+  # when it falls back to the CPU.
+  if ! grep -Eiq 'whisper_backend_init_gpu: using CUDA|ggml_cuda_init: found [1-9][0-9]* CUDA devices|whisper_model_load:[[:space:]]+CUDA[0-9]+' "$log"; then
     printf 'NVIDIA/CUDA backend was not verified in whisper log\nlog: %s\n' "$log" >&2
     grep -Ei 'use gpu|gpu_device|cuda|backend|device|no GPU|CPU' "$log" | tail -80 >&2 || true
     exit 1
