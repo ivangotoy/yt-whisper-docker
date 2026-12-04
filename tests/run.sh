@@ -64,7 +64,7 @@ EOF
 cat >"$stubs/docker" <<'EOF'
 #!/usr/bin/env zsh
 case "$1" in
-  kill) exit 0 ;;
+  kill) print -r -- "KILL $2" >>"$STUB_DOCKER_LOG"; : >"$STUB_READY.killed"; exit 0 ;;
   image|pull) [[ -z "${STUB_NO_IMAGE:-}" ]]; exit $? ;;
   run) ;;
   *) exit 0 ;;
@@ -88,6 +88,14 @@ done
 } >>"$STUB_DOCKER_LOG"
 stem="${env[STEM]}"
 mkdir -p "$src/transcripts" "$src/logs" "$src/wav"
+if [[ -n "${STUB_DOCKER_SLEEP:-}" ]]; then
+  # A container that runs until docker kill.
+  print -r -- "wav" >"$src/wav/$stem.wav"
+  print -r -- $$ >"$STUB_READY"
+  for i in {1..100}; do [[ -e "$STUB_READY.killed" ]] && exit 137; sleep 0.1; done
+  : >"$STUB_READY.done"
+  exit 0
+fi
 print -r -- "hello" >"$src/transcripts/$stem.txt"
 : >"$src/transcripts/$stem.srt"
 print -r -- "${STUB_WHISPER_LOG_TEXT:-whisper_backend_init_gpu: using Vulkan0 backend}" >"$src/logs/$stem.log"
@@ -130,8 +138,8 @@ new_case() {
   export STUB_LOG="$case_dir/yt-dlp.calls" STUB_DOCKER_LOG="$case_dir/docker.calls"
   export STUB_WHISPER_LOG="$case_dir/whisper.calls" STUB_READY="$case_dir/ready"
   : >"$STUB_LOG"; : >"$STUB_DOCKER_LOG"; : >"$STUB_WHISPER_LOG"
-  rm -f -- "$STUB_READY" "$STUB_READY.done"
-  unset STUB_WHISPER_LOG_TEXT STUB_NO_IMAGE STUB_LANG STUB_PROBE_FAIL STUB_DOWNLOAD_SLEEP STUB_WHISPER_SLEEP \
+  rm -f -- "$STUB_READY" "$STUB_READY.done" "$STUB_READY.killed"
+  unset STUB_DOCKER_SLEEP STUB_WHISPER_LOG_TEXT STUB_NO_IMAGE STUB_LANG STUB_PROBE_FAIL STUB_DOWNLOAD_SLEEP STUB_WHISPER_SLEEP \
     YT_WHISPER_LANG YT_WHISPER_COOKIES YT_WHISPER_COOKIES_FROM_BROWSER YT_WHISPER_KEEP_TEMP
   export PATH="$stubs:$ORIG_PATH"
 }
@@ -229,6 +237,39 @@ else
   else ok; fi
 fi
 
+
+current="wrapper: SIGTERM to the wrapper alone during download stops yt-dlp"
+new_case wrapper-part-pid
+STUB_DOWNLOAD_SLEEP=5 YT_WHISPER_OUTPUT_DIR="$case_dir/out" "$ROOT_DIR/yt-whisper-docker" cpu "$URL" >"$case_dir/stdout" 2>"$case_dir/stderr" &
+pid=$!
+if ! wait_ready; then bad "stub never started"; kill -TERM $pid 2>/dev/null
+else
+  kill -TERM $pid
+  wait $pid
+  rc=$?
+  left="$(cd "$case_dir/out" && find . -type f -o -type d -name '.yt-whisper*' | sort)"
+  if (( rc != 143 )); then bad "rc=$rc"
+  elif [[ -n "$left" ]]; then bad "left: $left"
+  elif ! stub_stopped; then bad "yt-dlp ran on after the signal"
+  else ok; fi
+fi
+
+current="wrapper: SIGINT during transcription kills the container, removes audio and wav"
+new_case wrapper-docker-int
+STUB_DOCKER_SLEEP=1 YT_WHISPER_OUTPUT_DIR="$case_dir/out" "$ROOT_DIR/yt-whisper-docker" cpu "$URL" >"$case_dir/stdout" 2>"$case_dir/stderr" &
+pid=$!
+if ! wait_ready; then bad "stub never started"; kill -TERM $pid 2>/dev/null
+else
+  kill -INT $pid
+  wait $pid
+  rc=$?
+  left="$(cd "$case_dir/out" && find audio wav -type f | sort)"
+  if (( rc != 130 )); then bad "rc=$rc"
+  elif ! grep -q '^KILL yt-whisper-' "$STUB_DOCKER_LOG"; then bad "no docker kill: $(<$STUB_DOCKER_LOG)"
+  elif [[ -n "$left" ]]; then bad "left: $left"
+  elif ! stub_stopped; then bad "container ran on after the signal"
+  else ok; fi
+fi
 
 current="wrapper: missing image fails before the download"
 new_case wrapper-no-image

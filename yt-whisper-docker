@@ -59,6 +59,7 @@ container_name="yt-whisper-$$-$RANDOM$RANDOM"
 docker_args=(run --rm --name "$container_name" --user "$(id -u):$(id -g)")
 no_gpu_arg=""
 docker_pid=""
+dl_pid=""
 downloaded=""
 stem=""
 cookie_tmp=""
@@ -67,6 +68,10 @@ probe_out=""
 probed=0
 
 on_signal() {
+  if [[ -n "$dl_pid" ]]; then
+    kill -TERM "$dl_pid" 2>/dev/null
+    wait "$dl_pid" 2>/dev/null
+  fi
   if [[ -n "$docker_pid" ]]; then
     while kill -0 "$docker_pid" 2>/dev/null; do
       docker kill "$container_name" >/dev/null 2>&1 || sleep 0.5
@@ -183,7 +188,13 @@ printf 'COOKIE_SOURCE=%s\nAUTO_LANGUAGE_RAW=%s\nAUTO_LANGUAGE=%s\n' "$cookie_sou
 # the finished file to audio/; the temp dir is removed afterwards, also on
 # failure or interrupt (-P is ignored for an absolute -o, so -o is relative).
 dl_tmp="$(mktemp -d "$out_dir/audio/.yt-whisper-tmp.XXXXXX")" || exit 1
-downloaded="$(yt-dlp "${yt_args[@]}" --quiet --no-warnings --no-playlist -f "$fmt" -x --audio-format m4a --audio-quality 0 --restrict-filenames --no-simulate --print after_move:filepath -P "home:$out_dir/audio" -P "temp:$dl_tmp" -o '%(title).180B-%(id)s.%(ext)s' -- "$url" | tail -1)"
+# In the background, so on_signal can stop it: a trap ends the wrapper at once
+# but would leave a foreground yt-dlp downloading on its own.
+yt-dlp "${yt_args[@]}" --quiet --no-warnings --no-playlist -f "$fmt" -x --audio-format m4a --audio-quality 0 --restrict-filenames --no-simulate --print after_move:filepath -P "home:$out_dir/audio" -P "temp:$dl_tmp" -o '%(title).180B-%(id)s.%(ext)s' -- "$url" >"$dl_tmp/.filepath" &
+dl_pid=$!
+wait "$dl_pid"
+dl_pid=""
+downloaded="$(tail -1 "$dl_tmp/.filepath")"
 rm -rf -- "$dl_tmp"
 dl_tmp=""
 # yt-dlp is done with the cookie copy; do not leave it in the directory the
