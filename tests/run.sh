@@ -31,19 +31,26 @@ failed=()
 cat >"$stubs/yt-dlp" <<'EOF'
 #!/usr/bin/env zsh
 { print -rn -- "CALL"; for a in "$@"; do print -rn -- $'\0'"$a"; done; print; } >>"$STUB_LOG"
-home="" temp="" tmpl="" probe=0
+home="" temp="" tmpl="" probe=0 jar=""
 while (( $# )); do
   case "$1" in
     -P) case "$2" in home:*) home="${2#home:}" ;; temp:*) temp="${2#temp:}" ;; esac; shift ;;
     -o) tmpl="$2"; shift ;;
     --skip-download) probe=1 ;;
     --cookies-from-browser) [[ -n "$2" ]] || { print -u2 "yt-dlp stub: empty browser"; exit 2; }; shift ;;
-    --cookies) [[ -f "$2" ]] || exit 2; shift ;;
+    --cookies) [[ -f "$2" ]] || exit 2; jar="$2"; shift ;;
   esac
   shift
 done
 if (( probe )); then
   [[ -n "${STUB_PROBE_FAIL:-}" ]] && exit 1
+  if [[ -n "${STUB_PROBE_SLEEP:-}" ]]; then
+    print -r -- $$ >"$STUB_READY"
+    sleep "$STUB_PROBE_SLEEP"
+    # yt-dlp saves its cookie jar on exit.
+    [[ -n "$jar" ]] && print -r -- "# saved" >"$jar"
+    : >"$STUB_READY.done"
+  fi
   print -r -- "${STUB_LANG:-en}"
   exit 0
 fi
@@ -164,7 +171,7 @@ new_case() {
   export STUB_WHISPER_LOG="$case_dir/whisper.calls" STUB_READY="$case_dir/ready"
   : >"$STUB_LOG"; : >"$STUB_DOCKER_LOG"; : >"$STUB_WHISPER_LOG"
   rm -f -- "$STUB_READY" "$STUB_READY.done" "$STUB_READY.killed"
-  unset STUB_DOCKER_SLEEP STUB_WHISPER_LOG_TEXT STUB_NO_IMAGE STUB_LANG STUB_PROBE_FAIL STUB_DOWNLOAD_SLEEP STUB_WHISPER_SLEEP \
+  unset STUB_PROBE_SLEEP STUB_DOCKER_SLEEP STUB_WHISPER_LOG_TEXT STUB_NO_IMAGE STUB_LANG STUB_PROBE_FAIL STUB_DOWNLOAD_SLEEP STUB_WHISPER_SLEEP \
     YT_WHISPER_LANG YT_WHISPER_COOKIES YT_WHISPER_COOKIES_FROM_BROWSER YT_WHISPER_KEEP_TEMP
   export PATH="$stubs:$ORIG_PATH"
 }
@@ -207,6 +214,18 @@ run_wrapper cpu "$URL"
 rc=$?
 if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
 elif [[ "$(<$STUB_LOG.nice)" != "NICE $(nice)" ]]; then bad "$(<$STUB_LOG.nice), test runs at $(nice)"
+else ok; fi
+
+current="wrapper: a browser profile that works is probed once and reused"
+new_case wrapper-browser
+mkdir -p "$HOME/.mozilla/firefox/abc.default"; : >"$HOME/.mozilla/firefox/abc.default/cookies.sqlite"
+STUB_LANG=de run_wrapper cpu "$URL"
+rc=$?
+if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
+elif ! grep -qx "COOKIE_SOURCE=auto:browser:firefox:$HOME/.mozilla/firefox/abc.default" "$case_dir/stdout"; then bad "$(<$case_dir/stdout)"
+elif ! grep -qx 'WHISPER_LANG=de' "$STUB_DOCKER_LOG"; then bad "$(<$STUB_DOCKER_LOG)"
+elif (( $(grep -c '^CALL' "$STUB_LOG") != 2 )); then bad "expected 2 yt-dlp calls, got $(grep -c '^CALL' "$STUB_LOG")"
+elif [[ -n "$(print -rl -- "$case_dir"/out/.yt-whisper-probe.*(N))" ]]; then bad "probe file left"
 else ok; fi
 
 current="wrapper: Javanese (jv/jw) reaches whisper as jw"
@@ -328,6 +347,24 @@ rc=$?
 if (( rc != 1 )); then bad "rc=$rc"
 elif [[ -s "$STUB_LOG" || -e "$case_dir/out/audio" ]]; then bad "work done before the check"
 else ok; fi
+
+current="wrapper: SIGTERM during the cookie-file probe stops yt-dlp, no cookie copy left"
+new_case wrapper-probe-cookie
+print -r -- "# Netscape HTTP Cookie File" >"$case_dir/cookies.txt"
+STUB_PROBE_SLEEP=3 YT_WHISPER_COOKIES="$case_dir/cookies.txt" YT_WHISPER_OUTPUT_DIR="$case_dir/out" "$ROOT_DIR/yt-whisper-docker" cpu "$URL" >"$case_dir/stdout" 2>"$case_dir/stderr" &
+pid=$!
+if ! wait_ready; then bad "stub never started"; kill -TERM $pid 2>/dev/null
+else
+  kill -TERM $pid
+  wait $pid
+  rc=$?
+  for i in {1..50}; do kill -0 "$(<$STUB_READY)" 2>/dev/null || break; sleep 0.1; done
+  left="$(print -rl -- "$case_dir"/out/.yt-whisper-cookies.*(N))"
+  if (( rc != 143 )); then bad "rc=$rc"
+  elif [[ -n "$left" ]]; then bad "cookie copy left: $left"
+  elif ! stub_stopped; then bad "yt-dlp ran on after the signal"
+  else ok; fi
+fi
 
 current="wrapper: missing image fails before the download"
 new_case wrapper-no-image

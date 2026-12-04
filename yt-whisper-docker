@@ -62,18 +62,18 @@ container_name="yt-whisper-$$-$RANDOM$RANDOM"
 docker_args=(run --rm --name "$container_name" --user "$(id -u):$(id -g)")
 no_gpu_arg=""
 docker_pid=""
-dl_pid=""
+child_pid=""
 downloaded=""
 stem=""
 cookie_tmp=""
 dl_tmp=""
-probe_out=""
+probe_file=""
 probed=0
 
 on_signal() {
-  if [[ -n "$dl_pid" ]]; then
-    kill -TERM "$dl_pid" 2>/dev/null
-    wait "$dl_pid" 2>/dev/null
+  if [[ -n "$child_pid" ]]; then
+    kill -TERM "$child_pid" 2>/dev/null
+    wait "$child_pid" 2>/dev/null
   fi
   if [[ -n "$docker_pid" ]]; then
     while kill -0 "$docker_pid" 2>/dev/null; do
@@ -90,8 +90,24 @@ on_signal() {
 
 on_exit() {
   [[ -n "$cookie_tmp" ]] && rm -f -- "$cookie_tmp"
+  [[ -n "$probe_file" ]] && rm -f -- "$probe_file"
   [[ -n "$dl_tmp" ]] && rm -rf -- "$dl_tmp"
   return 0
+}
+
+# run_child OUT CMD...: run CMD in the background with stdout to OUT and wait
+# for it. A trap ends the wrapper at once but would leave a foreground yt-dlp
+# running on its own (still downloading, or saving the cookie copy again
+# after on_exit removed it); on_signal stops child_pid instead.
+run_child() {
+  local out="$1" rc
+  shift
+  "$@" >"$out" &
+  child_pid=$!
+  wait "$child_pid"
+  rc=$?
+  child_pid=""
+  return rc
 }
 
 trap on_exit EXIT
@@ -143,6 +159,7 @@ if ! docker image inspect "$image" >/dev/null 2>&1 && ! docker pull -q "$image" 
 fi
 
 mkdir -p "$out_dir/audio" "$out_dir/wav" "$out_dir/transcripts" "$out_dir/logs" || exit 1
+probe_file="$(mktemp "$out_dir/.yt-whisper-probe.XXXXXX")" || exit 1
 
 if [[ -n "${YT_WHISPER_COOKIES:-}" ]]; then
   [[ -f "$YT_WHISPER_COOKIES" ]] || { printf 'cookie file not found: %s\n' "$YT_WHISPER_COOKIES" >&2; exit 1; }
@@ -159,10 +176,10 @@ else
   # asking YouTube a second time.
   # Unquoted (f) drops the empty element an empty candidate list would give.
   for c in ${(f)"$(browser_candidates)"}; do
-    if probe_out="$(yt-dlp --cookies-from-browser "$c" --no-warnings --no-playlist -f "$fmt" --skip-download --print '%(language)s' -- "$url" 2>/dev/null)"; then
+    if run_child "$probe_file" yt-dlp --cookies-from-browser "$c" --no-warnings --no-playlist -f "$fmt" --skip-download --print '%(language)s' -- "$url" 2>/dev/null; then
       yt_args=(--cookies-from-browser "$c")
       cookie_source="auto:browser:$c"
-      detected_raw="$(print -r -- "$probe_out" | tail -1)"
+      detected_raw="$(tail -1 "$probe_file")"
       probed=1
       break
     fi
@@ -170,8 +187,11 @@ else
 fi
 
 if (( ! probed )); then
-  detected_raw="$(yt-dlp "${yt_args[@]}" --no-warnings --no-playlist -f "$fmt" --skip-download --print '%(language)s' -- "$url" 2>/dev/null | tail -1)"
+  run_child "$probe_file" yt-dlp "${yt_args[@]}" --no-warnings --no-playlist -f "$fmt" --skip-download --print '%(language)s' -- "$url" 2>/dev/null
+  detected_raw="$(tail -1 "$probe_file")"
 fi
+rm -f -- "$probe_file"
+probe_file=""
 detected="$(norm_lang "$detected_raw")"
 
 if [[ -n "$requested" && "$requested" != auto ]]; then
@@ -193,12 +213,7 @@ printf 'COOKIE_SOURCE=%s\nAUTO_LANGUAGE_RAW=%s\nAUTO_LANGUAGE=%s\n' "$cookie_sou
 # the finished file to audio/; the temp dir is removed afterwards, also on
 # failure or interrupt (-P is ignored for an absolute -o, so -o is relative).
 dl_tmp="$(mktemp -d "$out_dir/audio/.yt-whisper-tmp.XXXXXX")" || exit 1
-# In the background, so on_signal can stop it: a trap ends the wrapper at once
-# but would leave a foreground yt-dlp downloading on its own.
-yt-dlp "${yt_args[@]}" --quiet --no-warnings --no-playlist -f "$fmt" -x --audio-format m4a --audio-quality 0 --restrict-filenames --no-simulate --print after_move:filepath -P "home:$out_dir/audio" -P "temp:$dl_tmp" -o '%(title).180B-%(id)s.%(ext)s' -- "$url" >"$dl_tmp/.filepath" &
-dl_pid=$!
-wait "$dl_pid"
-dl_pid=""
+run_child "$dl_tmp/.filepath" yt-dlp "${yt_args[@]}" --quiet --no-warnings --no-playlist -f "$fmt" -x --audio-format m4a --audio-quality 0 --restrict-filenames --no-simulate --print after_move:filepath -P "home:$out_dir/audio" -P "temp:$dl_tmp" -o '%(title).180B-%(id)s.%(ext)s' -- "$url"
 downloaded="$(tail -1 "$dl_tmp/.filepath")"
 rm -rf -- "$dl_tmp"
 dl_tmp=""
