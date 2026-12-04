@@ -400,9 +400,9 @@ for b dev in amd Vulkan0 nvidia CUDA0; do
   STUB_WHISPER_LOG_TEXT="whisper_backend_init_gpu: using $dev backend"$'\n'"whisper_backend_init_gpu: failed to initialize $dev backend" \
     YT_WHISPER_TEST_DRI="$case_dir/dri" run_wrapper $b "$URL"
   rc=$?
-  (( rc == 1 )) && grep -q 'backend was not verified' "$case_dir/stderr" || { bad "$b rc=$rc"; break; }
+  (( rc == 1 )) && grep -q 'backend was not verified' "$case_dir/stderr" || { bad "$b rc=$rc"; rc=fail; break; }
 done
-(( rc == 1 )) && ok
+[[ $rc == fail ]] || ok
 
 current="wrapper: nvidia run on a CUDA device passes the check"
 new_case wrapper-nvidia-gpu
