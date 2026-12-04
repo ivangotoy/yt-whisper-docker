@@ -69,6 +69,10 @@ whisper.cpp, yt-dlp and the model are pinned for reproducible builds, and the yt
     YT_DLP_URL=https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest/download/yt-dlp_linux YT_DLP_SHA256= \
     ./scripts/build.sh amd
 
+To move the pins to the latest whisper.cpp `master` commit and the newest yt-dlp nightly (with its sha256), run the following, review `git diff`, then build. It rewrites the `ARG` defaults in both Dockerfiles and the values quoted above; the model pin stays. It needs `git` and `curl`.
+
+    ./scripts/update-pins.sh
+
 ## Run
 
 Run CPU:
@@ -155,4 +159,4 @@ It writes to `/out` (`YT_WHISPER_OUTPUT_DIR`) and reads `YT_WHISPER_LANG`, `YT_W
 
     ./tests/run.sh
 
-The tests run offline: `yt-dlp`, `docker`, `ffmpeg` and `whisper-cli` are replaced by stubs, so no network, image or GPU is needed. They need `zsh`, `sh` and `setsid`.
+The tests run offline: `yt-dlp`, `docker`, `ffmpeg` and `whisper-cli` are replaced by stubs, so no network, image or GPU is needed. They need `zsh`, `sh` and `setsid`. `scripts/update-pins.sh` is tested with stubbed `curl` and `git` on a copy of the files it rewrites.

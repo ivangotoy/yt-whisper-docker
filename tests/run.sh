@@ -134,7 +134,23 @@ fi
 printf 'text\n' >"$of.txt"
 : >"$of.srt"
 EOF
-chmod +x "$stubs"/*
+# curl and git for scripts/update-pins.sh: the latest yt-dlp nightly, its
+# SHA2-256SUMS and the whisper.cpp master commit, all made up.
+mkdir -p "$stubs/pins"
+cat >"$stubs/pins/curl" <<'EOF'
+#!/usr/bin/env zsh
+if [[ " $* " == *" -w "* ]]; then
+  print -rn -- "https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/tag/2031.01.02.030405"
+else
+  print -r -- "${STUB_PIN_SHA-$(printf 'ab%.0s' {1..32})}  yt-dlp_linux"
+  print -r -- "$(printf 'cd%.0s' {1..32})  yt-dlp_linux.zip"
+fi
+EOF
+cat >"$stubs/pins/git" <<'EOF'
+#!/usr/bin/env zsh
+print -r -- "$(printf '12%.0s' {1..20})"$'\t'"refs/heads/master"
+EOF
+chmod +x "$stubs"/* "$stubs"/pins/*
 
 # --- helpers -----------------------------------------------------------------
 
@@ -333,6 +349,40 @@ pins() { grep -E '^ARG (WHISPER_CPP_REF|YT_WHISPER_MODEL|YT_WHISPER_MODEL_SHA256
 if (( $(pins "$ROOT_DIR/Dockerfile" | wc -l) != 5 )); then bad "$(pins "$ROOT_DIR/Dockerfile")"
 elif [[ "$(pins "$ROOT_DIR/Dockerfile")" != "$(pins "$ROOT_DIR/Dockerfile.nvidia")" ]]; then
   bad "$(diff <(pins "$ROOT_DIR/Dockerfile") <(pins "$ROOT_DIR/Dockerfile.nvidia"))"
+else ok; fi
+
+# pin_tree NAME: a copy of the files scripts/update-pins.sh rewrites.
+pin_tree() {
+  tree="$case_dir/$1"
+  mkdir -p "$tree/scripts"
+  cp -- "$ROOT_DIR/Dockerfile" "$ROOT_DIR/Dockerfile.nvidia" "$ROOT_DIR/README.md" "$tree/"
+  cp -- "$ROOT_DIR/scripts/update-pins.sh" "$tree/scripts/"
+}
+
+current="update-pins: writes the latest pins to both Dockerfiles and README"
+new_case pins
+pin_tree tree
+PATH="$stubs/pins:$PATH" "$tree/scripts/update-pins.sh" >"$case_dir/stdout" 2>"$case_dir/stderr"
+rc=$?
+want="ARG WHISPER_CPP_REF=$(printf '12%.0s' {1..20})
+ARG YT_DLP_URL=\"https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/download/2031.01.02.030405/yt-dlp_linux\"
+ARG YT_DLP_SHA256=$(printf 'ab%.0s' {1..32})"
+got() { grep -E '^ARG (WHISPER_CPP_REF|YT_DLP_URL|YT_DLP_SHA256)=' "$1"; }
+if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
+elif [[ "$(got "$tree/Dockerfile")" != "$want" ]]; then bad "Dockerfile: $(got "$tree/Dockerfile")"
+elif [[ "$(got "$tree/Dockerfile.nvidia")" != "$want" ]]; then bad "Dockerfile.nvidia: $(got "$tree/Dockerfile.nvidia")"
+elif [[ "$(pins "$tree/Dockerfile")" != "$(pins "$tree/Dockerfile.nvidia")" ]]; then bad "pins differ"
+elif [[ "$(diff "$ROOT_DIR/README.md" "$tree/README.md" | grep '^>')" != *'pinned commit `121212121212`'*'pinned yt-dlp nightly `2031.01.02.030405`'* ]]; then bad "README: $(diff "$ROOT_DIR/README.md" "$tree/README.md")"
+elif (( $(diff "$ROOT_DIR/README.md" "$tree/README.md" | grep -c '^>') != 2 )); then bad "README: $(diff "$ROOT_DIR/README.md" "$tree/README.md")"
+else ok; fi
+
+current="update-pins: a missing checksum changes no file"
+new_case pins-bad
+pin_tree tree
+STUB_PIN_SHA="" PATH="$stubs/pins:$PATH" "$tree/scripts/update-pins.sh" >"$case_dir/stdout" 2>"$case_dir/stderr"
+rc=$?
+if (( rc != 1 )); then bad "rc=$rc"
+elif ! cmp -s "$tree/Dockerfile" "$ROOT_DIR/Dockerfile" || ! cmp -s "$tree/Dockerfile.nvidia" "$ROOT_DIR/Dockerfile.nvidia" || ! cmp -s "$tree/README.md" "$ROOT_DIR/README.md"; then bad "files changed"
 else ok; fi
 
 current="entrypoint: Javanese (jv) reaches whisper as jw"
