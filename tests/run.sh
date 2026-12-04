@@ -393,6 +393,17 @@ if (( rc != 1 )); then bad "rc=$rc"
 elif ! grep -q 'CUDA backend was not verified' "$case_dir/stderr"; then bad "$(<$case_dir/stderr)"
 else ok; fi
 
+current="wrapper: GPU backend that failed to initialize is an error (amd, nvidia)"
+new_case wrapper-gpu-init-fail
+for b dev in amd Vulkan0 nvidia CUDA0; do
+  mkdir -p "$case_dir/dri"; : >"$case_dir/dri/renderD128"
+  STUB_WHISPER_LOG_TEXT="whisper_backend_init_gpu: using $dev backend"$'\n'"whisper_backend_init_gpu: failed to initialize $dev backend" \
+    YT_WHISPER_TEST_DRI="$case_dir/dri" run_wrapper $b "$URL"
+  rc=$?
+  (( rc == 1 )) && grep -q 'backend was not verified' "$case_dir/stderr" || { bad "$b rc=$rc"; break; }
+done
+(( rc == 1 )) && ok
+
 current="wrapper: nvidia run on a CUDA device passes the check"
 new_case wrapper-nvidia-gpu
 STUB_WHISPER_LOG_TEXT=$'ggml_cuda_init: found 1 CUDA devices:\nwhisper_backend_init_gpu: using CUDA0 backend' run_wrapper nvidia "$URL"

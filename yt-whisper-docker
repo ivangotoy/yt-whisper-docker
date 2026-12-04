@@ -258,8 +258,12 @@ docker_pid=""
 
 [[ -f "$txt" ]] || { printf 'transcript not found: %s\n' "$txt" >&2; tail -80 "$log" >&2 2>/dev/null || true; exit 1; }
 
+# whisper.cpp logs "using <device> backend" before it starts the device and
+# "failed to initialize <device> backend" if that fails and it runs on the CPU.
+gpu_init_failed() { grep -q 'whisper_backend_init_gpu: failed to initialize' "$log"; }
+
 if [[ "$backend" == amd ]]; then
-  if ! grep -Eq 'whisper_backend_init_gpu: using Vulkan|ggml_vulkan: Found [1-9][0-9]* Vulkan devices|whisper_model_load:[[:space:]]+Vulkan[0-9]+' "$log"; then
+  if gpu_init_failed || ! grep -Eq 'whisper_backend_init_gpu: using Vulkan|ggml_vulkan: Found [1-9][0-9]* Vulkan devices|whisper_model_load:[[:space:]]+Vulkan[0-9]+' "$log"; then
     printf 'AMD/Vulkan backend was not verified in whisper log\nlog: %s\n' "$log" >&2
     grep -Ei 'use gpu|gpu_device|vulkan|backend|device|no GPU|CPU' "$log" | tail -80 >&2 || true
     exit 1
@@ -269,7 +273,7 @@ fi
 if [[ "$backend" == nvidia && "${YT_WHISPER_REQUIRE_GPU:-1}" == 1 ]]; then
   # Not a bare ggml_cuda: ggml_cuda_init also logs "failed to initialize CUDA"
   # when it falls back to the CPU.
-  if ! grep -Eiq 'whisper_backend_init_gpu: using CUDA|ggml_cuda_init: found [1-9][0-9]* CUDA devices|whisper_model_load:[[:space:]]+CUDA[0-9]+' "$log"; then
+  if gpu_init_failed || ! grep -Eiq 'whisper_backend_init_gpu: using CUDA|ggml_cuda_init: found [1-9][0-9]* CUDA devices|whisper_model_load:[[:space:]]+CUDA[0-9]+' "$log"; then
     printf 'NVIDIA/CUDA backend was not verified in whisper log\nlog: %s\n' "$log" >&2
     grep -Ei 'use gpu|gpu_device|cuda|backend|device|no GPU|CPU' "$log" | tail -80 >&2 || true
     exit 1
