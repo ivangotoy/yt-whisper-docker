@@ -101,13 +101,15 @@ case "$backend" in
     no_gpu_arg="-ng"
     ;;
   amd)
-    [[ -e /dev/dri ]] || { printf '/dev/dri not found\n' >&2; exit 1; }
-    docker_args+=(--device /dev/dri)
+    # YT_WHISPER_TEST_DRI only lets tests/run.sh use a fake /dev/dri.
+    dri="${YT_WHISPER_TEST_DRI:-/dev/dri}"
+    [[ -e "$dri" ]] || { printf '%s not found\n' "$dri" >&2; exit 1; }
+    docker_args+=(--device "$dri")
     # --user drops supplementary groups; add the owning group of each DRM
     # node so a 0660 root:render renderD* node stays usable in the container.
     typeset -U dri_gids
     dri_gids=()
-    for n in /dev/dri/renderD*(N) /dev/dri/card*(N); do
+    for n in "$dri"/renderD*(N) "$dri"/card*(N); do
       dri_gids+=("$(stat -c %g -- "$n")")
     done
     for g in $dri_gids; do

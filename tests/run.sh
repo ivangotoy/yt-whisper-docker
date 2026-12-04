@@ -82,7 +82,8 @@ while (( $# )); do
       [[ "$2" == 'type=bind,"source='*'",target=/out' ]] || exit 125
       src="${${2#type=bind,\"source=}%\",target=/out}"; src="${src//\"\"/\"}"; shift ;;
     -e) env[${2%%=*}]="${2#*=}"; shift ;;
-    --name|--user|--device|--group-add|--gpus|--entrypoint) shift ;;
+    --device|--group-add) print -r -- "$1 $2" >>"$STUB_DOCKER_LOG"; shift ;;
+    --name|--user|--gpus|--entrypoint) shift ;;
     -*) ;;
     *) break ;;
   esac
@@ -284,6 +285,23 @@ YT_WHISPER_OUTPUT_DIR="$case_dir/out/run 10:00,a\"b" "$ROOT_DIR/yt-whisper-docke
 rc=$?
 if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
 elif [[ ! -f "$case_dir/out/run 10:00,a\"b/transcripts/Test_Title-abc123.txt" ]]; then bad "no transcript"
+else ok; fi
+
+current="wrapper: amd adds each /dev/dri node group once"
+new_case wrapper-amd-groups
+mkdir -p "$case_dir/dri"; : >"$case_dir/dri/renderD128"; : >"$case_dir/dri/card0"; : >"$case_dir/dri/card1"
+YT_WHISPER_TEST_DRI="$case_dir/dri" run_wrapper amd "$URL"
+rc=$?
+if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
+elif [[ "$(grep -- '^--' "$STUB_DOCKER_LOG")" != "--device $case_dir/dri"$'\n'"--group-add $(id -g)" ]]; then bad "$(<$STUB_DOCKER_LOG)"
+else ok; fi
+
+current="wrapper: amd without /dev/dri fails before any yt-dlp call"
+new_case wrapper-amd-nodri
+YT_WHISPER_TEST_DRI="$case_dir/no-dri" run_wrapper amd "$URL"
+rc=$?
+if (( rc != 1 )); then bad "rc=$rc"
+elif [[ -s "$STUB_LOG" || -e "$case_dir/out/audio" ]]; then bad "work done before the check"
 else ok; fi
 
 current="wrapper: missing image fails before the download"
