@@ -10,6 +10,9 @@ setopt no_unset pipe_fail
 
 ROOT_DIR="${0:A:h:h}"
 TEST_SH="${YT_WHISPER_TEST_SH:-sh}"
+# The scripts read YT_WHISPER_* from the environment; a value exported in the
+# caller's shell (for example YT_WHISPER_PROBE_ONLY=1) must not reach them.
+unset -m 'YT_WHISPER_*'
 work="$(mktemp -d "$ROOT_DIR/tests/.tmp.XXXXXX")" || exit 1
 trap 'rm -rf -- "$work"' EXIT
 stubs="$work/stubs"
