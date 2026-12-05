@@ -24,6 +24,7 @@ Optional registry builds are supported with:
 - Linux or WSL2
 - Docker with Buildx
 - `yt-dlp` installed on the host
+- `ffmpeg` (with `ffprobe`) installed on the host: the wrapper's `yt-dlp` extracts the audio as m4a, and without them it fails after the download
 - For AMD / Vulkan: `/dev/dri` (the wrapper adds the owning group of each `/dev/dri` node to the container, because `--user` drops supplementary groups)
 - For NVIDIA / CUDA: NVIDIA driver and NVIDIA Container Toolkit
 
