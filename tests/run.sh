@@ -229,6 +229,15 @@ elif (( $(grep -c '^CALL' "$STUB_LOG") != 2 )); then bad "expected 2 yt-dlp call
 elif [[ -n "$(print -rl -- "$case_dir"/out/.yt-whisper-probe.*(N))" ]]; then bad "probe file left"
 else ok; fi
 
+current="wrapper: a Firefox profile in ~/.config/mozilla (Firefox 147+) is found"
+new_case wrapper-browser-xdg
+mkdir -p "$HOME/.config/mozilla/firefox/abc.default"; : >"$HOME/.config/mozilla/firefox/abc.default/cookies.sqlite"
+run_wrapper cpu "$URL"
+rc=$?
+if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
+elif ! grep -qx "COOKIE_SOURCE=auto:browser:firefox:$HOME/.config/mozilla/firefox/abc.default" "$case_dir/stdout"; then bad "$(<$case_dir/stdout)"
+else ok; fi
+
 current="wrapper: a browser profile whose probe fails is not used"
 new_case wrapper-browser-fail
 mkdir -p "$HOME/.mozilla/firefox/abc.default"; : >"$HOME/.mozilla/firefox/abc.default/cookies.sqlite"
