@@ -557,5 +557,16 @@ else
   else ok; fi
 fi
 
+current="images: both Dockerfiles run as nobody with a writable yt-dlp cache"
+msg=""
+for f in Dockerfile Dockerfile.nvidia; do
+  # USER must be set in the final stage, after the last FROM.
+  last_user="$(awk '/^FROM /{u=""} /^USER /{u=$0} END{print u}' "$ROOT_DIR/$f")"
+  [[ "$last_user" == "USER 65534:65534" ]] || msg+="$f: final stage user '$last_user'; "
+  grep -qx 'ENV XDG_CACHE_HOME=/tmp/.cache' "$ROOT_DIR/$f" || msg+="$f: no XDG_CACHE_HOME under /tmp; "
+done
+if grep '^ *docker run ' "$ROOT_DIR/README.md" | grep -vqF -- '--user "$(id -u):$(id -g)"'; then msg+="README docker run without --user; "; fi
+if [[ -n "$msg" ]]; then bad "$msg"; else ok; fi
+
 print -r -- "passed=$pass failed=$fail"
 (( fail == 0 ))

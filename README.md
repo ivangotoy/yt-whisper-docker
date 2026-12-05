@@ -154,6 +154,8 @@ The image entrypoint `yt-whisper URL` runs the whole pipeline inside the contain
 
     docker run --rm --user "$(id -u):$(id -g)" --device /dev/dri --group-add "$(stat -c %g /dev/dri/renderD128)" -v "$PWD/output:/out" yt-whisper-docker:amd 'https://www.youtube.com/watch?v=VIDEO_ID'
 
+The image runs as `nobody` (uid 65534), not root; `--user` runs it as the caller, so the files in `/out` belong to the caller. Output directories written by earlier root images hold root-owned files: `sudo chown -R "$(id -u):$(id -g)"` them once, or a re-run cannot replace them.
+
 It writes to `/out` (`YT_WHISPER_OUTPUT_DIR`) and reads `YT_WHISPER_LANG`, `YT_WHISPER_THREADS`, `YT_WHISPER_MAX_CONTEXT`, `YT_WHISPER_KEEP_TEMP`, `YT_WHISPER_ALLOW_LANG_MISMATCH`, `YT_WHISPER_MODEL_FILE`, `YT_WHISPER_NO_GPU` (`1` adds `-ng`), `YT_WHISPER_YTDLP_FORMAT` (default `ba[ext=m4a]/ba`), `YT_WHISPER_COOKIES` (a cookie file path inside the container), `YT_WHISPER_COOKIES_FROM_BROWSER` and `YT_WHISPER_PROBE_ONLY` (`1` prints the detected language and exits). Each run writes a timestamped log under `logs/`. On `SIGINT`, `SIGTERM` or `SIGHUP` it deletes the downloaded audio and partial WAV (unless `YT_WHISPER_KEEP_TEMP=1`) and exits with 130, 143 or 129.
 
 ## Tests
