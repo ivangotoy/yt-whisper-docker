@@ -188,10 +188,13 @@ language_source="metadata"
 
 # The video metadata has no language, or the metadata probe failed (for
 # example a bot check): whisper detects the language from the first 30 s of
-# audio, so that a forced language never gets through unchecked.
+# audio, for a probe-only run and so that a forced language never gets
+# through unchecked.
 if [ -z "$detected_lang" ] &&
-  { [ "$probe_status" -eq 0 ] || [ "${YT_WHISPER_PROBE_ONLY:-0}" != "1" ]; } &&
-  [ -n "$requested_lang" ] && [ "$requested_lang" != "auto" ] && [ "${YT_WHISPER_ALLOW_LANG_MISMATCH:-0}" != "1" ]; then
+  { [ "$probe_status" -eq 0 ] || [ "${YT_WHISPER_PROBE_ONLY:-0}" != "1" ]; } && {
+  [ "${YT_WHISPER_PROBE_ONLY:-0}" = "1" ] ||
+  { [ -n "$requested_lang" ] && [ "$requested_lang" != "auto" ] && [ "${YT_WHISPER_ALLOW_LANG_MISMATCH:-0}" != "1" ]; }
+}; then
   language_source="whisper"
   detect_failed=""
   # A per-run dir: runs that share the output folder never share a clip.
@@ -279,6 +282,7 @@ if [ "${YT_WHISPER_PROBE_ONLY:-0}" = "1" ]; then
   printf 'DETECTED_LANGUAGE_RAW=%s\n' "$detected_lang_raw"
   printf 'DETECTED_LANGUAGE=%s\n' "$detected_lang"
   printf 'WHISPER_LANGUAGE=%s\n' "$whisper_language"
+  printf 'LANGUAGE_SOURCE=%s\n' "$language_source"
   printf '\nREADY_LOG_FILE\n%s\n' "$log_file"
   exit 0
 fi

@@ -634,6 +634,17 @@ elif [[ "$(<$STUB_WHISPER_LOG)" != $'DETECT\nLANG=de' ]]; then bad "whisper call
 elif ! grep -qx 'LANGUAGE_SOURCE=whisper' "$case_dir"/out/logs/*.log; then bad "log: $(cat "$case_dir"/out/logs/*.log)"
 else ok; fi
 
+current="entrypoint: probe-only asks whisper when the metadata has no language"
+new_case entry-probe-only-nolang
+: >"$case_dir/model.bin"
+STUB_LANG=NA STUB_DETECT_LANG=de YT_WHISPER_PROBE_ONLY=1 run_entry "$URL"
+rc=$?
+if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
+elif ! grep -qx 'WHISPER_LANGUAGE=de' "$case_dir/stdout" || ! grep -qx 'LANGUAGE_SOURCE=whisper' "$case_dir/stdout"; then bad "$(<$case_dir/stdout)"
+elif [[ "$(<$STUB_WHISPER_LOG)" != DETECT ]]; then bad "whisper calls: $(<$STUB_WHISPER_LOG)"
+elif [[ -n "$(cd "$case_dir/out/audio" && find . -mindepth 1)" ]]; then bad "audio dir not empty"
+else ok; fi
+
 current="entrypoint: a failed metadata probe still runs whisper's guard on a forced language"
 new_case entry-probefail-mismatch
 : >"$case_dir/model.bin"
