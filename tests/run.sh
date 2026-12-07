@@ -495,6 +495,16 @@ elif [[ -s "$STUB_WHISPER_LOG" ]]; then bad "whisper ran"
 elif [[ -n "$(cd "$case_dir/out/audio" && find . -mindepth 1)" ]]; then bad "audio dir not empty"
 else ok; fi
 
+current="entrypoint: a probe-only run whose language probe failed is an error"
+new_case entry-probe-only-fail
+: >"$case_dir/model.bin"
+STUB_PROBE_FAIL=1 YT_WHISPER_PROBE_ONLY=1 run_entry "$URL"
+rc=$?
+if (( rc != 1 )); then bad "rc=$rc $(<$case_dir/stdout)"
+elif ! grep -q 'language probe failed' "$case_dir/stderr"; then bad "$(<$case_dir/stderr)"
+elif grep -q 'PROBE_ONLY' "$case_dir/stdout"; then bad "$(<$case_dir/stdout)"
+else ok; fi
+
 current="entrypoint: Javanese (jv) reaches whisper as jw"
 new_case entry-jv
 : >"$case_dir/model.bin"
