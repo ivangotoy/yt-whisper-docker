@@ -99,10 +99,21 @@ while (( $# )); do
   shift
 done
 {
-  print -r -- "WHISPER_LANG=${env[WHISPER_LANG]:-}"
+  (( ${+env[WHISPER_LANG]} )) && print -r -- "WHISPER_LANG=${env[WHISPER_LANG]}"
   cookies=("$src"/.yt-whisper-cookies.*(N))
   print -r -- "COOKIE_FILES=${#cookies}"
 } >>"$STUB_DOCKER_LOG"
+if [[ -n "${env[CLIP]:-}" ]]; then
+  # The language detection container (whisper-cli -dl on a clip).
+  print -r -- "DETECT ${env[CLIP]}" >>"$STUB_DOCKER_LOG"
+  if [[ -n "${STUB_DETECT_SLEEP:-}" ]]; then
+    print -r -- $$ >"$STUB_READY"
+    for i in {1..100}; do [[ -e "$STUB_READY.killed" ]] && exit 137; sleep 0.1; done
+    : >"$STUB_READY.done"
+  fi
+  print -r -- "whisper_full_with_state: auto-detected language: ${STUB_DETECT_LANG-en} (p = 0.9)"
+  exit 0
+fi
 stem="${env[STEM]}"
 mkdir -p "$src/transcripts" "$src/logs" "$src/wav"
 if [[ -n "${STUB_DOCKER_SLEEP:-}" ]]; then
@@ -126,14 +137,25 @@ printf 'wav\n' >"$last"
 EOF
 cat >"$stubs/whisper-cli" <<'EOF'
 #!/usr/bin/env sh
-lang="" of=""
+lang="" of="" dl=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -l) lang="$2"; shift ;;
     -of) of="$2"; shift ;;
+    -dl) dl=1 ;;
   esac
   shift
 done
+if [ "$dl" = 1 ]; then
+  printf 'DETECT\n' >>"$STUB_WHISPER_LOG"
+  if [ -n "${STUB_DETECT_SLEEP:-}" ]; then
+    echo "$$" >"$STUB_READY"
+    sleep "$STUB_DETECT_SLEEP"
+    : >"$STUB_READY.done"
+  fi
+  printf 'whisper_full_with_state: auto-detected language: %s (p = 0.9)\n' "${STUB_DETECT_LANG-en}" >&2
+  exit 0
+fi
 printf 'LANG=%s\n' "$lang" >>"$STUB_WHISPER_LOG"
 if [ -n "${STUB_WHISPER_SLEEP:-}" ]; then
   echo "$$" >"$STUB_READY"
@@ -173,7 +195,7 @@ new_case() {
   export STUB_WHISPER_LOG="$case_dir/whisper.calls" STUB_READY="$case_dir/ready"
   : >"$STUB_LOG"; : >"$STUB_DOCKER_LOG"; : >"$STUB_WHISPER_LOG"
   rm -f -- "$STUB_READY" "$STUB_READY.done" "$STUB_READY.killed"
-  unset STUB_PROBE_SLEEP STUB_DOCKER_SLEEP STUB_WHISPER_LOG_TEXT STUB_NO_IMAGE STUB_LANG STUB_PROBE_FAIL STUB_DOWNLOAD_FAIL STUB_DOWNLOAD_SLEEP STUB_WHISPER_SLEEP \
+  unset STUB_PROBE_SLEEP STUB_DOCKER_SLEEP STUB_WHISPER_LOG_TEXT STUB_NO_IMAGE STUB_LANG STUB_PROBE_FAIL STUB_DOWNLOAD_FAIL STUB_DOWNLOAD_SLEEP STUB_WHISPER_SLEEP STUB_DETECT_LANG STUB_DETECT_SLEEP \
     YT_WHISPER_LANG YT_WHISPER_COOKIES YT_WHISPER_COOKIES_FROM_BROWSER YT_WHISPER_KEEP_TEMP
   export PATH="$stubs:$ORIG_PATH"
 }
@@ -286,6 +308,62 @@ if (( rc != 2 )); then bad "rc=$rc"
 elif grep -q -- 'after_move' "$STUB_LOG"; then bad "download ran"
 else ok; fi
 
+
+current="wrapper: no language in the metadata: whisper's language guards a forced one"
+new_case wrapper-nolang-mismatch
+STUB_LANG=NA STUB_DETECT_LANG=en YT_WHISPER_LANG=de run_wrapper cpu "$URL"
+rc=$?
+if (( rc != 1 )); then bad "rc=$rc $(<$case_dir/stdout)"
+elif ! grep -q 'language mismatch: detected=en requested=de' "$case_dir/stderr"; then bad "$(<$case_dir/stderr)"
+elif ! grep -qx 'LANGUAGE_SOURCE=whisper' "$case_dir/stdout"; then bad "$(<$case_dir/stdout)"
+elif grep -q '^WHISPER_LANG=' "$STUB_DOCKER_LOG"; then bad "transcription ran"
+elif [[ -n "$(cd "$case_dir/out/audio" && find . -mindepth 1)" ]]; then bad "audio dir not empty"
+else ok; fi
+
+current="wrapper: no language in the metadata, whisper agrees with the forced one"
+new_case wrapper-nolang-match
+STUB_LANG=NA STUB_DETECT_LANG=de YT_WHISPER_LANG=de run_wrapper cpu "$URL"
+rc=$?
+if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
+elif ! grep -qx 'DETECT Test_Title-abc123.m4a' "$STUB_DOCKER_LOG" || ! grep -qx 'WHISPER_LANG=de' "$STUB_DOCKER_LOG"; then bad "$(<$STUB_DOCKER_LOG)"
+elif [[ -n "$(cd "$case_dir/out/audio" && find . -mindepth 1 -name '.yt-whisper*')" ]]; then bad "temp dir left"
+else ok; fi
+
+current="wrapper: cookie copy stays out of the language detection container"
+new_case wrapper-nolang-cookie
+print -r -- "# Netscape HTTP Cookie File" >"$case_dir/cookies.txt"
+STUB_LANG=NA STUB_DETECT_LANG=de YT_WHISPER_LANG=de YT_WHISPER_COOKIES="$case_dir/cookies.txt" run_wrapper cpu "$URL"
+rc=$?
+if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
+elif ! grep -q '^DETECT ' "$STUB_DOCKER_LOG"; then bad "no detection: $(<$STUB_DOCKER_LOG)"
+elif grep '^COOKIE_FILES=' "$STUB_DOCKER_LOG" | grep -qvx 'COOKIE_FILES=0'; then bad "cookie copy visible in /out: $(<$STUB_DOCKER_LOG)"
+else ok; fi
+
+current="wrapper: a failed metadata probe still runs whisper's guard on a forced language"
+new_case wrapper-probefail-mismatch
+STUB_PROBE_FAIL=1 STUB_DETECT_LANG=en YT_WHISPER_LANG=de run_wrapper cpu "$URL"
+rc=$?
+if (( rc != 1 )); then bad "rc=$rc $(<$case_dir/stdout)"
+elif ! grep -q 'language mismatch: detected=en requested=de' "$case_dir/stderr"; then bad "$(<$case_dir/stderr)"
+elif grep -q '^WHISPER_LANG=' "$STUB_DOCKER_LOG"; then bad "transcription ran"
+else ok; fi
+
+current="wrapper: SIGTERM during language detection kills the container, leaves no clip"
+new_case wrapper-nolang-signal
+STUB_LANG=NA STUB_DETECT_SLEEP=1 YT_WHISPER_LANG=de YT_WHISPER_OUTPUT_DIR="$case_dir/out" "$ROOT_DIR/yt-whisper-docker" cpu "$URL" >"$case_dir/stdout" 2>"$case_dir/stderr" &
+pid=$!
+if ! wait_ready; then bad "stub never started"; kill -TERM $pid 2>/dev/null
+else
+  kill -TERM $pid
+  wait $pid
+  rc=$?
+  left="$(cd "$case_dir/out/audio" && find . -mindepth 1)"
+  if (( rc != 143 )); then bad "rc=$rc"
+  elif ! grep -q '^KILL yt-whisper-' "$STUB_DOCKER_LOG"; then bad "no docker kill: $(<$STUB_DOCKER_LOG)"
+  elif [[ -n "$left" ]]; then bad "left: $left"
+  elif ! stub_stopped; then bad "container ran on after the signal"
+  else ok; fi
+fi
 
 current="wrapper: forced tl on a video labelled fil runs as tl"
 new_case wrapper-fil
@@ -534,6 +612,54 @@ if (( rc != 2 )); then bad "rc=$rc"
 elif grep -q -- 'after_move' "$STUB_LOG"; then bad "download ran"
 else ok; fi
 
+
+current="entrypoint: no language in the metadata: whisper's language guards a forced one"
+new_case entry-nolang-mismatch
+: >"$case_dir/model.bin"
+STUB_LANG=NA STUB_DETECT_LANG=en YT_WHISPER_LANG=de run_entry "$URL"
+rc=$?
+if (( rc != 1 )); then bad "rc=$rc $(<$case_dir/stdout)"
+elif ! grep -q 'language mismatch: detected=en requested=de' "$case_dir/stderr"; then bad "$(<$case_dir/stderr)"
+elif [[ "$(<$STUB_WHISPER_LOG)" != DETECT ]]; then bad "whisper calls: $(<$STUB_WHISPER_LOG)"
+elif [[ -n "$(cd "$case_dir/out/audio" && find . -mindepth 1)" ]]; then bad "audio dir not empty"
+else ok; fi
+
+current="entrypoint: no language in the metadata, whisper agrees with the forced one"
+new_case entry-nolang-match
+: >"$case_dir/model.bin"
+STUB_LANG=NA STUB_DETECT_LANG=de YT_WHISPER_LANG=de run_entry "$URL"
+rc=$?
+if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
+elif [[ "$(<$STUB_WHISPER_LOG)" != $'DETECT\nLANG=de' ]]; then bad "whisper calls: $(<$STUB_WHISPER_LOG)"
+elif ! grep -qx 'LANGUAGE_SOURCE=whisper' "$case_dir"/out/logs/*.log; then bad "log: $(cat "$case_dir"/out/logs/*.log)"
+else ok; fi
+
+current="entrypoint: a failed metadata probe still runs whisper's guard on a forced language"
+new_case entry-probefail-mismatch
+: >"$case_dir/model.bin"
+STUB_PROBE_FAIL=1 STUB_DETECT_LANG=en YT_WHISPER_LANG=de run_entry "$URL"
+rc=$?
+if (( rc != 1 )); then bad "rc=$rc $(<$case_dir/stdout)"
+elif ! grep -q 'language mismatch: detected=en requested=de' "$case_dir/stderr"; then bad "$(<$case_dir/stderr)"
+elif [[ "$(<$STUB_WHISPER_LOG)" != DETECT ]]; then bad "whisper calls: $(<$STUB_WHISPER_LOG)"
+else ok; fi
+
+current="entrypoint: SIGTERM during language detection stops whisper, leaves no clip"
+new_case entry-nolang-signal
+: >"$case_dir/model.bin"
+STUB_LANG=NA STUB_DETECT_SLEEP=5 YT_WHISPER_LANG=de YT_WHISPER_OUTPUT_DIR="$case_dir/out" YT_WHISPER_MODEL_FILE="$case_dir/model.bin" "$TEST_SH" "$ROOT_DIR/yt-whisper" "$URL" >"$case_dir/stdout" 2>"$case_dir/stderr" &
+pid=$!
+if ! wait_ready; then bad "stub never started"; kill $pid 2>/dev/null
+else
+  kill -TERM $pid
+  wait $pid
+  rc=$?
+  left="$(cd "$case_dir/out" && find audio wav -mindepth 1 | sort)"
+  if (( rc != 143 )); then bad "rc=$rc"
+  elif [[ -n "$left" ]]; then bad "left: $left"
+  elif ! stub_stopped; then bad "whisper-cli ran on after the signal"
+  else ok; fi
+fi
 
 current="entrypoint: detected fil reaches whisper as tl"
 new_case entry-fil

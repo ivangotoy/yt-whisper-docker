@@ -184,6 +184,59 @@ detected_lang_raw="$(
 detected_lang_raw="$(printf '%s\n' "$detected_lang_raw" | tail -n 1)"
 
 detected_lang="$(normalize_lang "$detected_lang_raw")"
+language_source="metadata"
+
+# The video metadata has no language, or the metadata probe failed (for
+# example a bot check): whisper detects the language from the first 30 s of
+# audio, so that a forced language never gets through unchecked.
+if [ -z "$detected_lang" ] &&
+  { [ "$probe_status" -eq 0 ] || [ "${YT_WHISPER_PROBE_ONLY:-0}" != "1" ]; } &&
+  [ -n "$requested_lang" ] && [ "$requested_lang" != "auto" ] && [ "${YT_WHISPER_ALLOW_LANG_MISMATCH:-0}" != "1" ]; then
+  language_source="whisper"
+  detect_failed=""
+  # A per-run dir: runs that share the output folder never share a clip.
+  dl_tmp="$(mktemp -d "$audio_dir/.yt-whisper-tmp.XXXXXX")" || exit 1
+  run_child yt_dlp_run \
+      --quiet \
+      --no-warnings \
+      --no-playlist \
+      -f "$yt_dlp_format" \
+      --download-sections '*0-30' \
+      --no-simulate \
+      --print after_move:filepath \
+      -P "home:$dl_tmp" \
+      -P "temp:$dl_tmp" \
+      -o 'probe.%(ext)s' \
+      -- "$url" >"$dl_tmp/.filepath" 2>>"$log_file" || detect_failed="clip download"
+  clip="$(tail -n 1 "$dl_tmp/.filepath")"
+  if [ -z "$detect_failed" ] && { [ -z "$clip" ] || [ ! -f "$clip" ]; }; then
+    detect_failed="clip download"
+  fi
+  if [ -z "$detect_failed" ] && ! run_child "$ffmpeg_bin" -nostdin -hide_banner -loglevel error -y \
+      -i "$clip" -t 30 -ar 16000 -ac 1 -c:a pcm_s16le "$dl_tmp/probe.wav" >>"$log_file" 2>&1; then
+    detect_failed="clip conversion"
+  fi
+  if [ -z "$detect_failed" ]; then
+    if run_child "$whisper_bin" -m "$model_file" -f "$dl_tmp/probe.wav" -l auto -dl -t "$threads" \
+        ${yt_whisper_no_gpu_arg:+$yt_whisper_no_gpu_arg} >"$dl_tmp/.detect" 2>&1; then
+      detected_lang_raw="$(sed -n 's/.*auto-detected language: \([A-Za-z_-]*\).*/\1/p' "$dl_tmp/.detect" | tail -n 1)"
+      detected_lang="$(normalize_lang "$detected_lang_raw")"
+      if [ -z "$detected_lang" ] || [ "$detected_lang" = "auto" ]; then
+        detect_failed="whisper gave no language"
+      fi
+    else
+      detect_failed="whisper"
+    fi
+    cat "$dl_tmp/.detect" >>"$log_file"
+  fi
+  rm -rf -- "$dl_tmp"
+  dl_tmp=""
+  if [ -n "$detect_failed" ]; then
+    printf 'language detection failed: %s\nlog: %s\n' "$detect_failed" "$log_file" >&2
+    tail -80 "$log_file" >&2 2>/dev/null || true
+    exit 1
+  fi
+fi
 
 if [ -z "$requested_lang" ] || [ "$requested_lang" = "auto" ]; then
   if [ -n "$detected_lang" ] && [ "$detected_lang" != "auto" ] && whisper_lang_ok "$detected_lang"; then
@@ -198,6 +251,7 @@ else
       printf 'DETECTED_LANGUAGE_RAW=%s\n' "$detected_lang_raw"
       printf 'DETECTED_LANGUAGE=%s\n' "$detected_lang"
       printf 'REQUESTED_LANGUAGE=%s\n' "$requested_lang"
+      printf 'LANGUAGE_SOURCE=%s\n' "$language_source"
       printf 'Set YT_WHISPER_ALLOW_LANG_MISMATCH=1 to override this guard.\n'
     } >>"$log_file"
     printf 'language mismatch: detected=%s requested=%s\nlog: %s\n' "${detected_lang:-unknown}" "$requested_lang" "$log_file" >&2
@@ -210,6 +264,7 @@ fi
   printf 'DETECTED_LANGUAGE_RAW=%s\n' "$detected_lang_raw"
   printf 'DETECTED_LANGUAGE=%s\n' "$detected_lang"
   printf 'WHISPER_LANGUAGE=%s\n' "$whisper_language"
+  printf 'LANGUAGE_SOURCE=%s\n' "$language_source"
 } >>"$log_file"
 
 if [ "${YT_WHISPER_PROBE_ONLY:-0}" = "1" ]; then

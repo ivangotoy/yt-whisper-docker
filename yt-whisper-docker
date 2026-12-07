@@ -198,11 +198,67 @@ fi
 rm -f -- "$probe_file"
 probe_file=""
 detected="$(norm_lang "$detected_raw")"
+lang_source=metadata
+
+docker_env=(-e NO_GPU_ARG="$no_gpu_arg")
+[[ -n "${YT_WHISPER_THREADS:-}" ]] && docker_env+=(-e YT_WHISPER_THREADS="$YT_WHISPER_THREADS")
+[[ -n "${YT_WHISPER_MAX_CONTEXT:-}" ]] && docker_env+=(-e YT_WHISPER_MAX_CONTEXT="$YT_WHISPER_MAX_CONTEXT")
+[[ -n "${YT_WHISPER_MODEL_FILE:-}" ]] && docker_env+=(-e YT_WHISPER_MODEL_FILE="$YT_WHISPER_MODEL_FILE")
+container_setup='
+set -eu
+model="${YT_WHISPER_MODEL_FILE:-/models/${YT_WHISPER_MODEL:-large-v3}/ggml-${YT_WHISPER_MODEL:-large-v3}.bin}"
+threads="${YT_WHISPER_THREADS:-$(nproc)}"
+'
+
+# run_container DIR ENV... -- SCRIPT: run the image with DIR mounted at /out
+# and the shared setup plus SCRIPT, in the background (on_signal kills it by
+# name), and wait for it.
+# --mount, not -v: -v splits on ':' and breaks on a path such as out/10:00.
+# The source is one quoted CSV field, so ',' and '"' are safe as well.
+run_container() {
+  local rc dir="$1"
+  shift
+  local -a extra=(--mount "type=bind,\"source=${dir//\"/\"\"}\",target=/out")
+  while [[ "$1" != -- ]]; do extra+=("$1"); shift; done
+  shift
+  docker "${docker_args[@]}" "${docker_env[@]}" "${extra[@]}" --entrypoint sh "$image" -c "$container_setup$1" &
+  docker_pid=$!
+  wait "$docker_pid"
+  rc=$?
+  docker_pid=""
+  return rc
+}
+
+# The video metadata has no language: whisper detects it from the first 30 s
+# of audio, so that the guard below also covers a forced language here.
+if [[ -z "$detected" && -n "$requested" && "$requested" != auto && "${YT_WHISPER_ALLOW_LANG_MISMATCH:-0}" != 1 ]]; then
+  lang_source=whisper
+  dl_tmp="$(mktemp -d "$out_dir/audio/.yt-whisper-tmp.XXXXXX")" || exit 1
+  run_child "$dl_tmp/.filepath" yt-dlp "${yt_args[@]}" --quiet --no-warnings --no-playlist -f "$fmt" --download-sections '*0-30' --no-simulate --print after_move:filepath -P "home:$dl_tmp" -P "temp:$dl_tmp" -o 'probe.%(ext)s' -- "$url"
+  clip="$(tail -1 "$dl_tmp/.filepath")"
+  [[ -f "$clip" ]] || { printf 'language detection failed: clip download\n' >&2; exit 1; }
+  # Only the clip's own dir is mounted: the cookie copy in the output dir
+  # stays out of the container.
+  run_container "$dl_tmp" -e CLIP="${clip:t}" -- '
+ffmpeg -nostdin -hide_banner -loglevel error -y -i "/out/$CLIP" -t 30 -ar 16000 -ac 1 -c:a pcm_s16le "/out/$CLIP.wav"
+whisper-cli -m "$model" -f "/out/$CLIP.wav" -l auto -dl -t "$threads" ${NO_GPU_ARG:+$NO_GPU_ARG}
+' >"$dl_tmp/.detect" 2>&1
+  rc=$?
+  detected_raw="$(sed -n 's/.*auto-detected language: \([A-Za-z_-]*\).*/\1/p' "$dl_tmp/.detect" | tail -1)"
+  detected="$(norm_lang "$detected_raw")"
+  if (( rc != 0 )) || [[ -z "$detected" || "$detected" == auto ]]; then
+    printf 'language detection failed: whisper\n' >&2
+    tail -20 "$dl_tmp/.detect" >&2
+    exit 1
+  fi
+  rm -rf -- "$dl_tmp"
+  dl_tmp=""
+fi
 
 if [[ -n "$requested" && "$requested" != auto ]]; then
   if [[ -n "$detected" && "$detected" != "$requested" && "${YT_WHISPER_ALLOW_LANG_MISMATCH:-0}" != 1 ]]; then
     printf 'language mismatch: detected=%s requested=%s\n' "$detected" "$requested" >&2
-    printf 'COOKIE_SOURCE=%s\nAUTO_LANGUAGE_RAW=%s\nAUTO_LANGUAGE=%s\n' "$cookie_source" "$detected_raw" "$detected"
+    printf 'COOKIE_SOURCE=%s\nAUTO_LANGUAGE_RAW=%s\nAUTO_LANGUAGE=%s\nLANGUAGE_SOURCE=%s\n' "$cookie_source" "$detected_raw" "$detected" "$lang_source"
     exit 1
   fi
   lang="$requested"
@@ -212,7 +268,7 @@ else
   lang=auto
 fi
 
-printf 'COOKIE_SOURCE=%s\nAUTO_LANGUAGE_RAW=%s\nAUTO_LANGUAGE=%s\n' "$cookie_source" "$detected_raw" "$detected"
+printf 'COOKIE_SOURCE=%s\nAUTO_LANGUAGE_RAW=%s\nAUTO_LANGUAGE=%s\nLANGUAGE_SOURCE=%s\n' "$cookie_source" "$detected_raw" "$detected" "$lang_source"
 
 # yt-dlp keeps .part and fragment files in a per-run temp dir and moves only
 # the finished file to audio/; the temp dir is removed afterwards, also on
@@ -232,33 +288,17 @@ fi
 
 stem="${downloaded:t:r}"
 rel="audio/${downloaded:t}"
-# --mount, not -v: -v splits on ':' and breaks on a path such as out/10:00.
-# The source is one quoted CSV field, so ',' and '"' are safe as well.
-docker_args+=(--mount "type=bind,\"source=${out_dir//\"/\"\"}\",target=/out")
-docker_env=(-e REL="$rel" -e STEM="$stem" -e WHISPER_LANG="$lang")
-
-[[ -n "${YT_WHISPER_THREADS:-}" ]] && docker_env+=(-e YT_WHISPER_THREADS="$YT_WHISPER_THREADS")
-[[ -n "${YT_WHISPER_MAX_CONTEXT:-}" ]] && docker_env+=(-e YT_WHISPER_MAX_CONTEXT="$YT_WHISPER_MAX_CONTEXT")
-[[ -n "${YT_WHISPER_MODEL_FILE:-}" ]] && docker_env+=(-e YT_WHISPER_MODEL_FILE="$YT_WHISPER_MODEL_FILE")
-
-docker_env+=(-e NO_GPU_ARG="$no_gpu_arg")
 
 txt="$out_dir/transcripts/$stem.txt"
 srt="$out_dir/transcripts/$stem.srt"
 log="$out_dir/logs/$stem.log"
 rm -f -- "$txt" "$srt" "$log"
 
-docker "${docker_args[@]}" "${docker_env[@]}" --entrypoint sh "$image" -c '
-set -eu
-model="${YT_WHISPER_MODEL_FILE:-/models/${YT_WHISPER_MODEL:-large-v3}/ggml-${YT_WHISPER_MODEL:-large-v3}.bin}"
-threads="${YT_WHISPER_THREADS:-$(nproc)}"
+run_container "$out_dir" -e REL="$rel" -e STEM="$stem" -e WHISPER_LANG="$lang" -- '
 ffmpeg -nostdin -hide_banner -loglevel error -y -i "/out/$REL" -ar 16000 -ac 1 -c:a pcm_s16le "/out/wav/$STEM.wav"
 whisper-cli -m "$model" -f "/out/wav/$STEM.wav" -l "$WHISPER_LANG" -t "$threads" ${NO_GPU_ARG:+$NO_GPU_ARG} -mc "${YT_WHISPER_MAX_CONTEXT:-0}" -otxt -osrt -of "/out/transcripts/$STEM" >"/out/logs/$STEM.log" 2>&1
-' &
-docker_pid=$!
-wait "$docker_pid"
+'
 rc=$?
-docker_pid=""
 (( rc == 0 )) || { printf 'docker run failed with exit code %s\nlog: %s\n' "$rc" "$log" >&2; tail -80 "$log" >&2 2>/dev/null || true; exit 1; }
 
 [[ -f "$txt" ]] || { printf 'transcript not found: %s\n' "$txt" >&2; tail -80 "$log" >&2 2>/dev/null || true; exit 1; }
