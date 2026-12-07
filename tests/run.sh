@@ -168,6 +168,7 @@ new_case() {
   case_dir="$work/$1"
   mkdir -p "$case_dir/home" "$case_dir/out"
   export HOME="$case_dir/home"
+  unset XDG_CONFIG_HOME
   export STUB_LOG="$case_dir/yt-dlp.calls" STUB_DOCKER_LOG="$case_dir/docker.calls"
   export STUB_WHISPER_LOG="$case_dir/whisper.calls" STUB_READY="$case_dir/ready"
   : >"$STUB_LOG"; : >"$STUB_DOCKER_LOG"; : >"$STUB_WHISPER_LOG"
@@ -237,6 +238,17 @@ rc=$?
 if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
 elif ! grep -qx "COOKIE_SOURCE=auto:browser:firefox:$HOME/.config/mozilla/firefox/abc.default" "$case_dir/stdout"; then bad "$(<$case_dir/stdout)"
 else ok; fi
+
+current="wrapper: Firefox profiles under XDG_CONFIG_HOME, Flatpak and Snap are found"
+msg=""
+for dir in xdg/mozilla/firefox .var/app/org.mozilla.firefox/config/mozilla/firefox .var/app/org.mozilla.firefox/.mozilla/firefox snap/firefox/common/.mozilla/firefox; do
+  new_case "wrapper-browser-${dir//\//-}"
+  mkdir -p "$HOME/$dir/abc.default"; : >"$HOME/$dir/abc.default/cookies.sqlite"
+  XDG_CONFIG_HOME="$HOME/xdg" run_wrapper cpu "$URL"
+  rc=$?
+  (( rc == 0 )) && grep -qx "COOKIE_SOURCE=auto:browser:firefox:$HOME/$dir/abc.default" "$case_dir/stdout" || msg+="$dir: rc=$rc $(grep COOKIE_SOURCE "$case_dir/stdout"); "
+done
+if [[ -n "$msg" ]]; then bad "$msg"; else ok; fi
 
 current="wrapper: a browser profile whose probe fails is not used"
 new_case wrapper-browser-fail

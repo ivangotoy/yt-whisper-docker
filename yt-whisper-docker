@@ -39,9 +39,12 @@ browser_candidates() {
   [[ -f "$HOME/.config/BraveSoftware/Brave-Browser/Default/Cookies" ]] && print -r -- "brave:$HOME/.config/BraveSoftware/Brave-Browser/Default"
   [[ -f "$HOME/.config/microsoft-edge/Default/Cookies" ]] && print -r -- "edge:$HOME/.config/microsoft-edge/Default"
   [[ -f "$HOME/.config/vivaldi/Default/Cookies" ]] && print -r -- "vivaldi:$HOME/.config/vivaldi/Default"
-  # Firefox 147+ creates new profiles under ~/.config/mozilla; older
-  # installations keep ~/.mozilla.
-  for p in "$HOME"/.mozilla/firefox/*/cookies.sqlite(N) "$HOME"/.config/mozilla/firefox/*/cookies.sqlite(N); do
+  # Firefox 147+ creates new profiles under $XDG_CONFIG_HOME/mozilla; older
+  # installations keep ~/.mozilla; Flatpak and Snap keep their own dirs.
+  for p in "$HOME"/.mozilla/firefox/*/cookies.sqlite(N) \
+    "${XDG_CONFIG_HOME:-$HOME/.config}"/mozilla/firefox/*/cookies.sqlite(N) \
+    "$HOME"/.var/app/org.mozilla.firefox/{config/mozilla,.mozilla}/firefox/*/cookies.sqlite(N) \
+    "$HOME"/snap/firefox/common/.mozilla/firefox/*/cookies.sqlite(N); do
     print -r -- "firefox:${p:h}"
   done
 }

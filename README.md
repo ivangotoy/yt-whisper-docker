@@ -110,7 +110,7 @@ Use browser cookies:
     YT_WHISPER_COOKIES_FROM_BROWSER=chrome ./scripts/run.sh cpu URL
     YT_WHISPER_COOKIES_FROM_BROWSER='chromium:/home/user/.config/chromium/Default' ./scripts/run.sh amd URL
 
-If no cookie variable is set, the wrapper tries common local browser profiles automatically.
+If no cookie variable is set, the wrapper tries common local browser profiles automatically: the `Default` profile of Thorium, Chrome, Chromium, Brave, Edge and Vivaldi under `~/.config`, and every Firefox profile under `~/.mozilla`, `$XDG_CONFIG_HOME/mozilla` (default `~/.config/mozilla`), Flatpak's `~/.var/app/org.mozilla.firefox` and Snap's `~/snap/firefox/common/.mozilla`.
 
 ## Runtime variables
 
