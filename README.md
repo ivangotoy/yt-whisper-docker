@@ -52,8 +52,8 @@ Useful build variables:
 | --- | --- | --- |
 | `REGISTRY` | empty | all |
 | `IMAGE_NAME` | `yt-whisper-docker` | all |
-| `UBUNTU_IMAGE` | `ubuntu:26.04` | cpu, amd (base image, for example a local mirror) |
-| `UBUNTU_VERSION` | `26.04` | nvidia (`nvidia/cuda` tag suffix) |
+| `UBUNTU_IMAGE` | `ubuntu:26.04` pinned by digest | cpu, amd (base image, for example a local mirror; when set, used as given) |
+| `UBUNTU_VERSION` | `26.04` | nvidia (`nvidia/cuda` tag suffix; when it or `CUDA_VERSION` is set, the `nvidia/cuda` tags are used without the digest pins) |
 | `CUDA_VERSION` | `13.3.0` | nvidia |
 | `WHISPER_CPP_REF` | pinned commit `5922450fbce1` | all |
 | `YT_DLP_URL` | pinned yt-dlp nightly `2026.11.04.232659` `yt-dlp_linux` | all |
@@ -64,13 +64,13 @@ Useful build variables:
 | `NVIDIA_BUILD_JOBS` | `24` | nvidia |
 | `CMAKE_CUDA_ARCHITECTURES` | `75;80;86;90` | nvidia |
 
-whisper.cpp, yt-dlp and the model are pinned for reproducible builds, and the yt-dlp binary and the model are checked against their sha256. An empty `*_SHA256` skips that check. To build from the latest versions instead:
+The base images (`ubuntu:26.04`, `nvidia/cuda:13.3.0-devel-ubuntu26.04` and `nvidia/cuda:13.3.0-runtime-ubuntu26.04`) are pinned by their multi-arch digest, and whisper.cpp, yt-dlp and the model are pinned for reproducible builds; the yt-dlp binary and the model are checked against their sha256. An empty `*_SHA256` skips that check. To build from the latest versions instead:
 
     WHISPER_CPP_REF=master \
     YT_DLP_URL=https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest/download/yt-dlp_linux YT_DLP_SHA256= \
     ./scripts/build.sh amd
 
-To move the pins to the latest whisper.cpp `master` commit and the newest yt-dlp nightly (with its sha256), run the following, review `git diff`, then build. It rewrites the `ARG` defaults in both Dockerfiles and the values quoted above; the model pin stays. It needs `git` and `curl`.
+To move the pins to the latest whisper.cpp `master` commit, the newest yt-dlp nightly (with its sha256) and the current digests of the base image tags, run the following, review `git diff`, then build. It rewrites the `ARG` defaults in both Dockerfiles and the values quoted above; the model pin and the base image tags stay. It needs `git`, `curl` and `docker buildx`.
 
     ./scripts/update-pins.sh
 

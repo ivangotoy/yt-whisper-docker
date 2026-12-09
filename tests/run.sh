@@ -178,11 +178,22 @@ else
   print -r -- "$(printf 'cd%.0s' {1..32})  yt-dlp_linux.zip"
 fi
 EOF
+cat >"$stubs/pins/docker" <<'EOF'
+#!/usr/bin/env zsh
+# docker buildx imagetools inspect IMAGE --format ...: a made-up index digest.
+print -r -- "${STUB_PIN_DIGEST-sha256:$(printf 'ef%.0s' {1..32})}"
+EOF
+# docker for scripts/build.sh: logs each call.
+mkdir -p "$stubs/build"
+cat >"$stubs/build/docker" <<'EOF'
+#!/usr/bin/env zsh
+print -r -- "BUILD $*" >>"$STUB_DOCKER_LOG"
+EOF
 cat >"$stubs/pins/git" <<'EOF'
 #!/usr/bin/env zsh
 print -r -- "$(printf '12%.0s' {1..20})"$'\t'"refs/heads/master"
 EOF
-chmod +x "$stubs"/* "$stubs"/pins/*
+chmod +x "$stubs"/* "$stubs"/pins/* "$stubs"/build/*
 
 # --- helpers -----------------------------------------------------------------
 
@@ -536,6 +547,30 @@ elif [[ "$(pins "$ROOT_DIR/Dockerfile")" != "$(pins "$ROOT_DIR/Dockerfile.nvidia
   bad "$(diff <(pins "$ROOT_DIR/Dockerfile") <(pins "$ROOT_DIR/Dockerfile.nvidia"))"
 else ok; fi
 
+current="Dockerfiles pin every base image by digest"
+digest_re='@sha256:[0-9a-f]{64}$'
+msg=""
+grep -Eq "^ARG UBUNTU_IMAGE=ubuntu:[^@]+$digest_re" "$ROOT_DIR/Dockerfile" || msg+="Dockerfile UBUNTU_IMAGE; "
+for a in DEV RUN; do
+  grep -Eq "^ARG BASE_CUDA_${a}_CONTAINER=nvidia/cuda:[^@]+$digest_re" "$ROOT_DIR/Dockerfile.nvidia" || msg+="Dockerfile.nvidia BASE_CUDA_${a}_CONTAINER; "
+done
+if [[ -n "$msg" ]]; then bad "$msg"; else ok; fi
+
+current="build.sh: the pinned base images apply unless a base variable is set"
+new_case build-base
+msg=""
+env -u UBUNTU_IMAGE -u UBUNTU_VERSION -u CUDA_VERSION PATH="$stubs/build:$PATH" "$ROOT_DIR/scripts/build.sh" all >/dev/null 2>&1 || msg+="default rc=$?; "
+(( $(grep -c '^BUILD buildx build' "$STUB_DOCKER_LOG") == 3 )) || msg+="default: not 3 builds; "
+grep -Eq 'UBUNTU_IMAGE=|BASE_CUDA_' "$STUB_DOCKER_LOG" && msg+="default passes a base image: $(grep -Eo '(UBUNTU_IMAGE|BASE_CUDA_[A-Z_]+)=[^ ]*' "$STUB_DOCKER_LOG" | sort -u | tr '\n' ' '); "
+: >"$STUB_DOCKER_LOG"
+env -u UBUNTU_VERSION UBUNTU_IMAGE=example.invalid/ubuntu:26.04 CUDA_VERSION=13.0.0 PATH="$stubs/build:$PATH" "$ROOT_DIR/scripts/build.sh" all >/dev/null 2>&1 || msg+="override rc=$?; "
+(( $(grep -c -- '--build-arg UBUNTU_IMAGE=example.invalid/ubuntu:26.04 ' "$STUB_DOCKER_LOG") == 2 )) || msg+="UBUNTU_IMAGE override not passed to cpu and amd; "
+grep -q -- '--build-arg BASE_CUDA_DEV_CONTAINER=nvidia/cuda:13.0.0-devel-ubuntu26.04 --build-arg BASE_CUDA_RUN_CONTAINER=nvidia/cuda:13.0.0-runtime-ubuntu26.04 ' "$STUB_DOCKER_LOG" || msg+="CUDA_VERSION override not passed; "
+: >"$STUB_DOCKER_LOG"
+env -u CUDA_VERSION -u UBUNTU_IMAGE UBUNTU_VERSION=24.04 PATH="$stubs/build:$PATH" "$ROOT_DIR/scripts/build.sh" nvidia >/dev/null 2>&1 || msg+="ubuntu-version rc=$?; "
+grep -q -- '--build-arg BASE_CUDA_DEV_CONTAINER=nvidia/cuda:13.3.0-devel-ubuntu24.04 --build-arg BASE_CUDA_RUN_CONTAINER=nvidia/cuda:13.3.0-runtime-ubuntu24.04 ' "$STUB_DOCKER_LOG" || msg+="UBUNTU_VERSION override not passed; "
+if [[ -n "$msg" ]]; then bad "$msg"; else ok; fi
+
 # pin_tree NAME: a copy of the files scripts/update-pins.sh rewrites.
 pin_tree() {
   tree="$case_dir/$1"
@@ -553,7 +588,13 @@ want="ARG WHISPER_CPP_REF=$(printf '12%.0s' {1..20})
 ARG YT_DLP_URL=\"https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/download/2031.01.02.030405/yt-dlp_linux\"
 ARG YT_DLP_SHA256=$(printf 'ab%.0s' {1..32})"
 got() { grep -E '^ARG (WHISPER_CPP_REF|YT_DLP_URL|YT_DLP_SHA256)=' "$1"; }
+dg="@sha256:$(printf 'ef%.0s' {1..32})"
+want_base="ARG UBUNTU_IMAGE=ubuntu:26.04$dg"
+want_cuda="ARG BASE_CUDA_DEV_CONTAINER=nvidia/cuda:13.3.0-devel-ubuntu26.04$dg
+ARG BASE_CUDA_RUN_CONTAINER=nvidia/cuda:13.3.0-runtime-ubuntu26.04$dg"
 if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
+elif [[ "$(grep '^ARG UBUNTU_IMAGE=' "$tree/Dockerfile")" != "$want_base" ]]; then bad "Dockerfile base: $(grep '^ARG UBUNTU_IMAGE=' "$tree/Dockerfile")"
+elif [[ "$(grep '^ARG BASE_CUDA_' "$tree/Dockerfile.nvidia")" != "$want_cuda" ]]; then bad "Dockerfile.nvidia bases: $(grep '^ARG BASE_CUDA_' "$tree/Dockerfile.nvidia")"
 elif [[ "$(got "$tree/Dockerfile")" != "$want" ]]; then bad "Dockerfile: $(got "$tree/Dockerfile")"
 elif [[ "$(got "$tree/Dockerfile.nvidia")" != "$want" ]]; then bad "Dockerfile.nvidia: $(got "$tree/Dockerfile.nvidia")"
 elif [[ "$(pins "$tree/Dockerfile")" != "$(pins "$tree/Dockerfile.nvidia")" ]]; then bad "pins differ"
@@ -565,6 +606,15 @@ current="update-pins: a missing checksum changes no file"
 new_case pins-bad
 pin_tree tree
 STUB_PIN_SHA="" PATH="$stubs/pins:$PATH" "$tree/scripts/update-pins.sh" >"$case_dir/stdout" 2>"$case_dir/stderr"
+rc=$?
+if (( rc != 1 )); then bad "rc=$rc"
+elif ! cmp -s "$tree/Dockerfile" "$ROOT_DIR/Dockerfile" || ! cmp -s "$tree/Dockerfile.nvidia" "$ROOT_DIR/Dockerfile.nvidia" || ! cmp -s "$tree/README.md" "$ROOT_DIR/README.md"; then bad "files changed"
+else ok; fi
+
+current="update-pins: a missing base image digest changes no file"
+new_case pins-bad-digest
+pin_tree tree
+STUB_PIN_DIGEST="" PATH="$stubs/pins:$PATH" "$tree/scripts/update-pins.sh" >"$case_dir/stdout" 2>"$case_dir/stderr"
 rc=$?
 if (( rc != 1 )); then bad "rc=$rc"
 elif ! cmp -s "$tree/Dockerfile" "$ROOT_DIR/Dockerfile" || ! cmp -s "$tree/Dockerfile.nvidia" "$ROOT_DIR/Dockerfile.nvidia" || ! cmp -s "$tree/README.md" "$ROOT_DIR/README.md"; then bad "files changed"

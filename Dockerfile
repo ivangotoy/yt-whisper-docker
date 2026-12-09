@@ -1,4 +1,6 @@
-ARG UBUNTU_IMAGE=ubuntu:26.04
+# Base image by tag and multi-arch digest; scripts/update-pins.sh refreshes
+# the digest.
+ARG UBUNTU_IMAGE=ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 # Pinned by default for reproducible builds; see README "Build" to float.
 ARG WHISPER_CPP_REF=5922450fbce1ed9d1648babd0d5ac4520055b436
 ARG YT_WHISPER_MODEL=large-v3

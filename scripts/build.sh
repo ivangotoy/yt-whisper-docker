@@ -5,9 +5,6 @@ set -o pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REGISTRY="${REGISTRY:-}"
 IMAGE_NAME="${IMAGE_NAME:-yt-whisper-docker}"
-UBUNTU_IMAGE="${UBUNTU_IMAGE:-ubuntu:26.04}"
-UBUNTU_VERSION="${UBUNTU_VERSION:-26.04}"
-CUDA_VERSION="${CUDA_VERSION:-13.3.0}"
 YT_WHISPER_MODEL="${YT_WHISPER_MODEL:-large-v3}"
 BUILD_JOBS="${BUILD_JOBS:-$(nproc 2>/dev/null || printf 2)}"
 NVIDIA_BUILD_JOBS="${NVIDIA_BUILD_JOBS:-24}"
@@ -26,6 +23,21 @@ if (( ! ${+parameters[YT_WHISPER_MODEL_SHA256]} )) && [[ "$YT_WHISPER_MODEL" != 
   pin_args+=(--build-arg YT_WHISPER_MODEL_SHA256=)
 fi
 
+# The base images default to the tag and digest pinned in the Dockerfiles;
+# UBUNTU_IMAGE, or UBUNTU_VERSION / CUDA_VERSION for nvidia, builds from that
+# tag instead, unpinned.
+ubuntu_args=()
+[[ -n "${UBUNTU_IMAGE:-}" ]] && ubuntu_args=(--build-arg UBUNTU_IMAGE="$UBUNTU_IMAGE")
+cuda_args=()
+if [[ -n "${UBUNTU_VERSION:-}" || -n "${CUDA_VERSION:-}" ]]; then
+  cuda_tag="${CUDA_VERSION:-13.3.0}"
+  cuda_ubuntu="${UBUNTU_VERSION:-26.04}"
+  cuda_args=(
+    --build-arg BASE_CUDA_DEV_CONTAINER="nvidia/cuda:${cuda_tag}-devel-ubuntu${cuda_ubuntu}"
+    --build-arg BASE_CUDA_RUN_CONTAINER="nvidia/cuda:${cuda_tag}-runtime-ubuntu${cuda_ubuntu}"
+  )
+fi
+
 image_tag() {
   if [[ -n "$REGISTRY" ]]; then
     printf '%s/%s:%s\n' "$REGISTRY" "$IMAGE_NAME" "$1"
@@ -36,7 +48,7 @@ image_tag() {
 
 build_cpu() {
   docker buildx build --load \
-    --build-arg UBUNTU_IMAGE="$UBUNTU_IMAGE" \
+    "${ubuntu_args[@]}" \
     "${pin_args[@]}" \
     --build-arg YT_WHISPER_MODEL="$YT_WHISPER_MODEL" \
     --build-arg WHISPER_BACKEND=cpu \
@@ -49,7 +61,7 @@ build_cpu() {
 
 build_amd() {
   docker buildx build --load \
-    --build-arg UBUNTU_IMAGE="$UBUNTU_IMAGE" \
+    "${ubuntu_args[@]}" \
     "${pin_args[@]}" \
     --build-arg YT_WHISPER_MODEL="$YT_WHISPER_MODEL" \
     --build-arg WHISPER_BACKEND=vulkan \
@@ -62,8 +74,7 @@ build_amd() {
 
 build_nvidia() {
   docker buildx build --load \
-    --build-arg BASE_CUDA_DEV_CONTAINER="nvidia/cuda:${CUDA_VERSION}-devel-ubuntu${UBUNTU_VERSION}" \
-    --build-arg BASE_CUDA_RUN_CONTAINER="nvidia/cuda:${CUDA_VERSION}-runtime-ubuntu${UBUNTU_VERSION}" \
+    "${cuda_args[@]}" \
     "${pin_args[@]}" \
     --build-arg YT_WHISPER_MODEL="$YT_WHISPER_MODEL" \
     --build-arg BUILD_JOBS="$NVIDIA_BUILD_JOBS" \

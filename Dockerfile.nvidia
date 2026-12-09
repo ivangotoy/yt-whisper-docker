@@ -1,5 +1,7 @@
-ARG BASE_CUDA_DEV_CONTAINER=nvidia/cuda:13.3.0-devel-ubuntu26.04
-ARG BASE_CUDA_RUN_CONTAINER=nvidia/cuda:13.3.0-runtime-ubuntu26.04
+# Base images by tag and multi-arch digest; scripts/update-pins.sh refreshes
+# the digests.
+ARG BASE_CUDA_DEV_CONTAINER=nvidia/cuda:13.3.0-devel-ubuntu26.04@sha256:243be03aa10331842755b7e5c044aefb0c97978e8065d27d40aed4663094c900
+ARG BASE_CUDA_RUN_CONTAINER=nvidia/cuda:13.3.0-runtime-ubuntu26.04@sha256:289f4e92587d900d7c5a37086855b553e7519d3d5aee1faaa6a387c756c1c69b
 # Pinned by default for reproducible builds; see README "Build" to float.
 ARG WHISPER_CPP_REF=5922450fbce1ed9d1648babd0d5ac4520055b436
 ARG YT_WHISPER_MODEL=large-v3
