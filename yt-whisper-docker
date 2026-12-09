@@ -64,7 +64,9 @@ lang=""
 yt_args=()
 
 container_name="yt-whisper-$$-$RANDOM$RANDOM"
-docker_args=(run --rm --name "$container_name" --user "$(id -u):$(id -g)")
+# The containers only decode the downloaded media in the mounted dir; with no
+# network a decoder bug in hostile media cannot reach the LAN or the internet.
+docker_args=(run --rm --name "$container_name" --user "$(id -u):$(id -g)" --network none)
 no_gpu_arg=""
 docker_pid=""
 child_pid=""

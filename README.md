@@ -94,6 +94,8 @@ Use a custom image tag:
 
 The wrapper checks the image before downloading: a tag that is neither local nor pullable exits 1 without downloading anything.
 
+The wrapper runs its containers with `--network none`: they only convert and transcribe the downloaded file in the mounted output directory, so an image given in `YT_WHISPER_IMAGE` must not need the network at run time.
+
 ## Cookies
 
 The normal workflow uses host `yt-dlp`, so browser cookies stay on the host and are not baked into images.

@@ -92,6 +92,7 @@ while (( $# )); do
       src="${${2#type=bind,\"source=}%\",target=/out}"; src="${src//\"\"/\"}"; shift ;;
     -e) env[${2%%=*}]="${2#*=}"; shift ;;
     --device|--group-add) print -r -- "$1 $2" >>"$STUB_DOCKER_LOG"; shift ;;
+    --network) print -r -- "NETWORK $2" >>"$STUB_DOCKER_LOG"; shift ;;
     --name|--user|--gpus|--entrypoint) shift ;;
     -*) ;;
     *) break ;;
@@ -510,6 +511,23 @@ STUB_WHISPER_LOG_TEXT=$'ggml_cuda_init: found 1 CUDA devices:\nwhisper_backend_i
 rc=$?
 if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
 else ok; fi
+
+current="wrapper: detection and transcription containers run without a network (cpu, amd, nvidia)"
+new_case wrapper-network
+mkdir -p "$case_dir/dri"; : >"$case_dir/dri/renderD128"
+msg=""
+for b in cpu amd nvidia; do
+  : >"$STUB_DOCKER_LOG"
+  log_text=""
+  [[ $b == nvidia ]] && log_text=$'ggml_cuda_init: found 1 CUDA devices:\nwhisper_backend_init_gpu: using CUDA0 backend'
+  STUB_LANG=NA STUB_DETECT_LANG=de YT_WHISPER_LANG=de STUB_WHISPER_LOG_TEXT="$log_text" \
+    YT_WHISPER_TEST_DRI="$case_dir/dri" run_wrapper $b "$URL"
+  rc=$?
+  runs="$(grep -c '^COOKIE_FILES=' "$STUB_DOCKER_LOG")"
+  nets="$(grep -cx 'NETWORK none' "$STUB_DOCKER_LOG")"
+  (( rc == 0 && runs == 2 && nets == 2 )) || msg+="$b: rc=$rc runs=$runs network-none=$nets; "
+done
+if [[ -n "$msg" ]]; then bad "$msg"; else ok; fi
 
 current="Dockerfile and Dockerfile.nvidia carry the same pins"
 pins() { grep -E '^ARG (WHISPER_CPP_REF|YT_WHISPER_MODEL|YT_WHISPER_MODEL_SHA256|YT_DLP_URL|YT_DLP_SHA256)=' "$1"; }
