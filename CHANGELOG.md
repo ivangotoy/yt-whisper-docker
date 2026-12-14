@@ -28,4 +28,5 @@ releases: every change lands on `main` and is listed under Unreleased.
 
 - `scripts/update-pins.sh` left its temporary directory, with the keyring of the signature check, behind when `SIGHUP`, `SIGINT`, `SIGPIPE` or `SIGTERM` ended it; it now removes that directory, stops the keyring's `gpg-agent` and exits with 129, 130, 141 or 143.
 - The wrapper printed the messages of the transcription container's `ffmpeg` (for example `Error parsing Opus packet header.` on YouTube opus downloads) to the terminal; they now go to the run log, followed by whisper's output.
+- `scripts/update-pins.sh` left an empty `gpg-agent` socket directory (`/run/user/UID/gnupg/d.*`, named after the temporary keyring) behind after every run; its cleanup now also runs `gpgconf --remove-socketdir` for that keyring.
 - README said every run writes a `.srt`; with `YT_WHISPER_OUTPUT_FORMATS` it is written only when `srt` is listed (the default).

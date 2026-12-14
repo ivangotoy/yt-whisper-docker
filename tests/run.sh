@@ -259,10 +259,13 @@ case "$mode" in
     print -r -- "[GNUPG:] VALIDSIG $(printf '0F%.0s' {1..20}) 2031-01-02 1924991045 0 4 0 1 10 00 ${STUB_GPG_SIGNER-$pin}" ;;
 esac
 EOF
-# gpgconf: logs the call, for the gpg-agent of the temporary keyring.
+# gpgconf: logs the call, for the gpg-agent of the temporary keyring and its
+# socket dir; a call whose --homedir no longer exists is marked.
 cat >"$stubs/pins/gpgconf" <<'EOF'
 #!/usr/bin/env zsh
-print -r -- "gpgconf $*" >>"$STUB_GPG_LOG.gpgconf"
+gone=""
+[[ "$1" == --homedir && ! -d "$2" ]] && gone=" (homedir gone)"
+print -r -- "gpgconf $*$gone" >>"$STUB_GPG_LOG.gpgconf"
 EOF
 cat >"$stubs/pins/docker" <<'EOF'
 #!/usr/bin/env zsh
@@ -691,17 +694,18 @@ elif [[ "$(diff "$ROOT_DIR/README.md" "$tree/README.md" | grep '^>')" != *'pinne
 elif (( $(diff "$ROOT_DIR/README.md" "$tree/README.md" | grep -c '^>') != 2 )); then bad "README: $(diff "$ROOT_DIR/README.md" "$tree/README.md")"
 else ok; fi
 
-current="update-pins: SHA2-256SUMS is checked in a private keyring that is removed afterwards"
+current="update-pins: SHA2-256SUMS is checked in a private keyring that is removed afterwards with its agent and socket dir"
 new_case pins-gpg
 pin_tree tree
 export STUB_GPG_LOG="$case_dir/gpg.calls"
-: >"$STUB_GPG_LOG"
+: >"$STUB_GPG_LOG"; : >"$STUB_GPG_LOG.gpgconf"
 PATH="$stubs/pins:$PATH" "$tree/scripts/update-pins.sh" >"$case_dir/stdout" 2>"$case_dir/stderr"
 rc=$?
 homes=(${(u)${(f)"$(cut -d' ' -f2- "$STUB_GPG_LOG")"}})
 if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
 elif [[ "$(cut -d' ' -f1 "$STUB_GPG_LOG" | tr '\n' ' ')" != "import fpr verify " ]]; then bad "gpg calls: $(<$STUB_GPG_LOG)"
 elif (( ${#homes} != 1 )) || [[ "${homes[1]}" == "$HOME"* || -e "${homes[1]}" ]]; then bad "keyring: ${homes[*]}"
+elif [[ "$(<$STUB_GPG_LOG.gpgconf)" != "gpgconf --homedir ${homes[1]} --kill all"$'\n'"gpgconf --homedir ${homes[1]} --remove-socketdir" ]]; then bad "gpgconf calls: $(<$STUB_GPG_LOG.gpgconf)"
 elif ! grep -qx 'SHA2-256SUMS of 2031.01.02.030405: good signature by AC0CBBE6848D6A873464AF4E57CF65933B5A7581' "$case_dir/stderr"; then bad "$(<$case_dir/stderr)"
 else ok; fi
 
@@ -721,7 +725,7 @@ for v in STUB_PIN_NO_SIG=1 STUB_GPG_BAD_SIG=1 STUB_GPG_FPRS="$other" STUB_GPG_FP
 done
 if [[ -n "$msg" ]]; then bad "$msg"; else ok; fi
 
-current="update-pins: SIGHUP, SIGINT, SIGPIPE or SIGTERM removes the temporary keyring and stops its agent"
+current="update-pins: SIGHUP, SIGINT, SIGPIPE or SIGTERM removes the temporary keyring, stops its agent and removes its socket dir"
 new_case pins-signal
 msg=""
 for sig code in HUP 129 INT 130 PIPE 141 TERM 143; do
@@ -737,7 +741,7 @@ for sig code in HUP 129 INT 130 PIPE 141 TERM 143; do
   rc=$?
   (( rc == code )) || msg+="$sig: rc=$rc; "
   [[ -z "$(print -rl -- "$case_dir/tmp-$sig"/*(ND))" ]] || msg+="$sig: left $(print -rl -- "$case_dir/tmp-$sig"/*(ND)); "
-  grep -q "^gpgconf --homedir $case_dir/tmp-$sig/.*/gnupg --kill all\$" "$STUB_GPG_LOG.gpgconf" || msg+="$sig: agent not stopped: $(<$STUB_GPG_LOG.gpgconf); "
+  [[ "$(<$STUB_GPG_LOG.gpgconf)" == "gpgconf --homedir $case_dir/tmp-$sig/"*"/gnupg --kill all"$'\n'"gpgconf --homedir $case_dir/tmp-$sig/"*"/gnupg --remove-socketdir" ]] || msg+="$sig: agent or socket dir left: $(<$STUB_GPG_LOG.gpgconf); "
   cmp -s "$tree/Dockerfile" "$ROOT_DIR/Dockerfile" || msg+="$sig: Dockerfile changed; "
 done
 if [[ -n "$msg" ]]; then bad "$msg"; else ok; fi

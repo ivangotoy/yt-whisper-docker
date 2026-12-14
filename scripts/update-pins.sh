@@ -20,10 +20,15 @@ die() { printf '%s\n' "$*" >&2; exit 1; }
 
 command -v gpg >/dev/null 2>&1 || die "gpg not found in PATH"
 work="$(mktemp -d)"
-# The temporary keyring and the gpg-agent gpg starts for it go away on any
-# exit, also on a signal; a signal ends the script with 128 + its number.
+# The temporary keyring, the gpg-agent gpg starts for it and that agent's
+# socket dir (under /run/user/UID/gnupg, named after the keyring path) go
+# away on any exit, also on a signal; a signal ends the script with 128 + its
+# number.
 cleanup() {
-  if [[ -d "$work/gnupg" ]]; then gpgconf --homedir "$work/gnupg" --kill all >/dev/null 2>&1 || true; fi
+  if [[ -d "$work/gnupg" ]]; then
+    gpgconf --homedir "$work/gnupg" --kill all >/dev/null 2>&1 || true
+    gpgconf --homedir "$work/gnupg" --remove-socketdir >/dev/null 2>&1 || true
+  fi
   rm -rf -- "$work"
 }
 trap cleanup EXIT
