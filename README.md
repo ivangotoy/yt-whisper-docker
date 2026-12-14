@@ -122,6 +122,7 @@ If no cookie variable is set, the wrapper tries common local browser profiles au
 | --- | --- | --- |
 | `YT_WHISPER_OUTPUT_DIR` | `./output` | Host output directory |
 | `YT_WHISPER_LANG` | auto-detected | Force language, for example `bg`, `en`, `de`; a code whisper.cpp does not support exits with 2 before the download. An auto-detected code whisper.cpp does not support falls back to whisper's own detection (`auto`) |
+| `YT_WHISPER_TRANSLATE` | `0` | `1` translates the speech to English (`whisper-cli -tr`); the transcript and subtitles are then in English. Any value other than `0` or `1` exits with 2 before the download |
 | `YT_WHISPER_THREADS` | `nproc` inside the container | Inference threads passed to `whisper-cli -t` |
 | `YT_WHISPER_MAX_CONTEXT` | `0` | Value passed to `whisper-cli -mc` |
 | `YT_WHISPER_KEEP_TEMP` | `0` | Keep downloaded audio and WAV when set to `1` |
@@ -162,7 +163,7 @@ The image entrypoint `yt-whisper URL` runs the whole pipeline inside the contain
 
 The image runs as `nobody` (uid 65534), not root; `--user` runs it as the caller, so the files in `/out` belong to the caller. Output directories written by earlier root images hold root-owned files: `sudo chown -R "$(id -u):$(id -g)"` them once, or a re-run cannot replace them.
 
-It writes to `/out` (`YT_WHISPER_OUTPUT_DIR`) and reads `YT_WHISPER_LANG`, `YT_WHISPER_THREADS`, `YT_WHISPER_MAX_CONTEXT`, `YT_WHISPER_KEEP_TEMP`, `YT_WHISPER_ALLOW_LANG_MISMATCH` (the same guard as the wrapper's, whisper detection included), `YT_WHISPER_MODEL` (default the image build value; selects `/models/MODEL/ggml-MODEL.bin`), `YT_WHISPER_MODEL_FILE` (overrides that path), `YT_WHISPER_NO_GPU` (`1` adds `-ng`), `YT_WHISPER_YTDLP_FORMAT` (default `ba[ext=m4a]/ba`), `YT_WHISPER_COOKIES` (a cookie file path inside the container), `YT_WHISPER_COOKIES_FROM_BROWSER` and `YT_WHISPER_PROBE_ONLY` (`1` prints the detected language and exits; a video without language metadata gets its language from whisper on the first 30 s of audio, `LANGUAGE_SOURCE=whisper`; a failed language probe or detection exits 1). Each run writes a timestamped log under `logs/`. On `SIGINT`, `SIGTERM` or `SIGHUP` it deletes the downloaded audio and partial WAV (unless `YT_WHISPER_KEEP_TEMP=1`) and exits with 130, 143 or 129.
+It writes to `/out` (`YT_WHISPER_OUTPUT_DIR`) and reads `YT_WHISPER_LANG`, `YT_WHISPER_THREADS`, `YT_WHISPER_MAX_CONTEXT`, `YT_WHISPER_KEEP_TEMP`, `YT_WHISPER_ALLOW_LANG_MISMATCH` (the same guard as the wrapper's, whisper detection included), `YT_WHISPER_MODEL` (default the image build value; selects `/models/MODEL/ggml-MODEL.bin`), `YT_WHISPER_MODEL_FILE` (overrides that path), `YT_WHISPER_NO_GPU` (`1` adds `-ng`), `YT_WHISPER_TRANSLATE` (`1` translates to English with `-tr`), `YT_WHISPER_YTDLP_FORMAT` (default `ba[ext=m4a]/ba`), `YT_WHISPER_COOKIES` (a cookie file path inside the container), `YT_WHISPER_COOKIES_FROM_BROWSER` and `YT_WHISPER_PROBE_ONLY` (`1` prints the detected language and exits; a video without language metadata gets its language from whisper on the first 30 s of audio, `LANGUAGE_SOURCE=whisper`; a failed language probe or detection exits 1). Each run writes a timestamped log under `logs/`. On `SIGINT`, `SIGTERM` or `SIGHUP` it deletes the downloaded audio and partial WAV (unless `YT_WHISPER_KEEP_TEMP=1`) and exits with 130, 143 or 129.
 
 ## Tests
 

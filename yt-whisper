@@ -89,6 +89,8 @@ Environment:
   YT_WHISPER_ALLOW_LANG_MISMATCH   1: transcribe even if the forced language
                                    differs from the detected one
   YT_WHISPER_PROBE_ONLY            1: print the detected language and exit
+  YT_WHISPER_TRANSLATE             1: translate the speech to English
+                                   (whisper-cli -tr; default 0)
   YT_WHISPER_COOKIES               cookie file for yt-dlp
   YT_WHISPER_COOKIES_FROM_BROWSER  yt-dlp --cookies-from-browser value
   YT_WHISPER_YTDLP_FORMAT          yt-dlp format (default ba[ext=m4a]/ba)
@@ -181,6 +183,15 @@ if [ -n "$requested_lang" ] && [ "$requested_lang" != "auto" ] && ! whisper_lang
   printf 'YT_WHISPER_LANG not supported by whisper.cpp: %s\n' "$requested_lang" >&2
   exit 2
 fi
+
+case "${YT_WHISPER_TRANSLATE:-0}" in
+  0) translate_arg="" ;;
+  1) translate_arg="-tr" ;;
+  *)
+    printf 'YT_WHISPER_TRANSLATE must be 0 or 1: %s\n' "$YT_WHISPER_TRANSLATE" >&2
+    exit 2
+    ;;
+esac
 
 mkdir -p "$audio_dir" "$wav_dir" "$transcript_dir" "$log_dir" || exit 1
 
@@ -378,6 +389,7 @@ if ! run_child "$whisper_bin" \
   -l "$whisper_language" \
   -t "$threads" \
   ${yt_whisper_no_gpu_arg:+$yt_whisper_no_gpu_arg} \
+  ${translate_arg:+$translate_arg} \
   -mc "${YT_WHISPER_MAX_CONTEXT:-0}" \
   -otxt \
   -osrt \

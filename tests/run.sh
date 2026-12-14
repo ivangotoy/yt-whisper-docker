@@ -1071,6 +1071,53 @@ elif [[ "$(help_names "$case_dir/stdout")" != "$names" ]]; then bad "$(diff <(he
 elif [[ -s "$STUB_LOG" || -s "$STUB_WHISPER_LOG" ]]; then bad "work done"
 else ok; fi
 
+current="wrapper: YT_WHISPER_TRANSLATE=1 makes whisper-cli translate, the default does not"
+new_case wrapper-translate
+run_wrapper cpu "$URL"
+rc=$?
+plain="$(grep -v -- ' -dl' "$STUB_WHISPER_LOG.args")"
+: >"$STUB_WHISPER_LOG.args"
+STUB_LANG=NA STUB_DETECT_LANG=de YT_WHISPER_LANG=de YT_WHISPER_TRANSLATE=1 run_wrapper cpu "$URL"
+rc2=$?
+if (( rc != 0 || rc2 != 0 )); then bad "rc=$rc rc2=$rc2 $(<$case_dir/stderr)"
+elif [[ " $plain " == *" -tr "* ]]; then bad "default translates: $plain"
+elif [[ "$(grep -c -- ' -tr ' "$STUB_WHISPER_LOG.args")" != 1 ]] || ! grep -- ' -tr ' "$STUB_WHISPER_LOG.args" | grep -q -- ' -l de '; then bad "args: $(<$STUB_WHISPER_LOG.args)"
+elif grep -- ' -dl' "$STUB_WHISPER_LOG.args" | grep -q -- ' -tr'; then bad "detection translates"
+else ok; fi
+
+current="wrapper: a YT_WHISPER_TRANSLATE other than 0 or 1 exits 2 before any pull or yt-dlp call"
+new_case wrapper-translate-bad
+STUB_NO_IMAGE=1 YT_WHISPER_TRANSLATE=yes run_wrapper cpu "$URL"
+rc=$?
+if (( rc != 2 )); then bad "rc=$rc $(<$case_dir/stderr)"
+elif ! grep -qx 'YT_WHISPER_TRANSLATE must be 0 or 1: yes' "$case_dir/stderr"; then bad "$(<$case_dir/stderr)"
+elif [[ -s "$STUB_LOG" || -e "$case_dir/out/audio" ]]; then bad "work done"
+else ok; fi
+
+current="entrypoint: YT_WHISPER_TRANSLATE=1 makes whisper-cli translate, the default does not"
+new_case entry-translate
+: >"$case_dir/model.bin"
+run_entry "$URL"
+rc=$?
+plain="$(<$STUB_WHISPER_LOG.args)"
+: >"$STUB_WHISPER_LOG.args"
+STUB_LANG=de YT_WHISPER_TRANSLATE=1 run_entry "$URL"
+rc2=$?
+if (( rc != 0 || rc2 != 0 )); then bad "rc=$rc rc2=$rc2 $(<$case_dir/stderr)"
+elif [[ " $plain " == *" -tr "* ]]; then bad "default translates: $plain"
+elif ! grep -- ' -tr ' "$STUB_WHISPER_LOG.args" | grep -q -- ' -l de '; then bad "args: $(<$STUB_WHISPER_LOG.args)"
+else ok; fi
+
+current="entrypoint: a YT_WHISPER_TRANSLATE other than 0 or 1 exits 2 before any yt-dlp call"
+new_case entry-translate-bad
+: >"$case_dir/model.bin"
+YT_WHISPER_TRANSLATE=yes run_entry "$URL"
+rc=$?
+if (( rc != 2 )); then bad "rc=$rc $(<$case_dir/stderr)"
+elif ! grep -qx 'YT_WHISPER_TRANSLATE must be 0 or 1: yes' "$case_dir/stderr"; then bad "$(<$case_dir/stderr)"
+elif [[ -s "$STUB_LOG" || -e "$case_dir/out/audio" ]]; then bad "work done"
+else ok; fi
+
 current="images: both Dockerfiles run as nobody with a writable yt-dlp cache"
 msg=""
 for f in Dockerfile Dockerfile.nvidia; do

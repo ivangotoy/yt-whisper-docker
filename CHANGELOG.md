@@ -11,3 +11,4 @@ releases: every change lands on `main` and is listed under Unreleased.
 - CHANGELOG.md.
 - Tests for the usage errors, missing tools, cookie options, YT_WHISPER_KEEP_TEMP, the whisper-cli pass-through variables, YT_WHISPER_REQUIRE_GPU=0, the AMD log check, a missing transcript, probe-only with a metadata language and the exact result lines; the docker stub now runs the wrapper's container scripts with only the -e variables.
 - `-h` / `--help` on the wrapper and the image entrypoint: usage, every variable the script reads and the exit statuses on stdout, exit 0, before any other check.
+- `YT_WHISPER_TRANSLATE=1` on the wrapper and the image entrypoint: whisper-cli translates the speech to English (`-tr`); a value other than `0` or `1` exits 2 before any download.

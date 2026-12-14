@@ -64,6 +64,8 @@ Environment:
                                    (default: the video metadata, else auto)
   YT_WHISPER_ALLOW_LANG_MISMATCH   1: transcribe even if the forced language
                                    differs from the detected one
+  YT_WHISPER_TRANSLATE             1: translate the speech to English
+                                   (whisper-cli -tr; default 0)
   YT_WHISPER_COOKIES               cookie file for yt-dlp
   YT_WHISPER_COOKIES_FROM_BROWSER  yt-dlp --cookies-from-browser value
                                    (default: try the local browser profiles)
@@ -189,6 +191,12 @@ if [[ -n "$requested" && "$requested" != auto ]] && ! whisper_lang_ok "$requeste
   printf 'YT_WHISPER_LANG not supported by whisper.cpp: %s\n' "$requested" >&2
   exit 2
 fi
+
+case "${YT_WHISPER_TRANSLATE:-0}" in
+  0) translate_arg="" ;;
+  1) translate_arg="-tr" ;;
+  *) printf 'YT_WHISPER_TRANSLATE must be 0 or 1: %s\n' "$YT_WHISPER_TRANSLATE" >&2; exit 2 ;;
+esac
 
 command -v docker >/dev/null 2>&1 || { printf 'docker not found in PATH\n' >&2; exit 1; }
 command -v yt-dlp >/dev/null 2>&1 || { printf 'yt-dlp not found in PATH\n' >&2; exit 1; }
@@ -330,9 +338,9 @@ srt="$out_dir/transcripts/$stem.srt"
 log="$out_dir/logs/$stem.log"
 rm -f -- "$txt" "$srt" "$log"
 
-run_container "$out_dir" -e REL="$rel" -e STEM="$stem" -e WHISPER_LANG="$lang" -- '
+run_container "$out_dir" -e REL="$rel" -e STEM="$stem" -e WHISPER_LANG="$lang" -e TRANSLATE_ARG="$translate_arg" -- '
 ffmpeg -nostdin -hide_banner -loglevel error -y -i "/out/$REL" -ar 16000 -ac 1 -c:a pcm_s16le "/out/wav/$STEM.wav"
-whisper-cli -m "$model" -f "/out/wav/$STEM.wav" -l "$WHISPER_LANG" -t "$threads" ${NO_GPU_ARG:+$NO_GPU_ARG} -mc "${YT_WHISPER_MAX_CONTEXT:-0}" -otxt -osrt -of "/out/transcripts/$STEM" >"/out/logs/$STEM.log" 2>&1
+whisper-cli -m "$model" -f "/out/wav/$STEM.wav" -l "$WHISPER_LANG" -t "$threads" ${NO_GPU_ARG:+$NO_GPU_ARG} ${TRANSLATE_ARG:-} -mc "${YT_WHISPER_MAX_CONTEXT:-0}" -otxt -osrt -of "/out/transcripts/$STEM" >"/out/logs/$STEM.log" 2>&1
 '
 rc=$?
 (( rc == 0 )) || { printf 'docker run failed with exit code %s\nlog: %s\n' "$rc" "$log" >&2; tail -80 "$log" >&2 2>/dev/null || true; exit 1; }
