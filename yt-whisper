@@ -121,6 +121,8 @@ fi
 
 url="$1"
 out_dir="${YT_WHISPER_OUTPUT_DIR:-/out}"
+# A relative dir such as -x would read as an option to mkdir and mktemp.
+case "$out_dir" in -*) out_dir="./$out_dir" ;; esac
 audio_dir="$out_dir/audio"
 wav_dir="$out_dir/wav"
 transcript_dir="$out_dir/transcripts"
@@ -236,7 +238,7 @@ if [ -n "${YT_WHISPER_COOKIES:-}" ]; then
     exit 1
   fi
   yt_dlp_cookies_file="$(mktemp -t yt-whisper-cookies.XXXXXX.txt)" || exit 1
-  cp "$YT_WHISPER_COOKIES" "$yt_dlp_cookies_file" || exit 1
+  cp -- "$YT_WHISPER_COOKIES" "$yt_dlp_cookies_file" || exit 1
   chmod 600 "$yt_dlp_cookies_file" 2>/dev/null || true
 fi
 

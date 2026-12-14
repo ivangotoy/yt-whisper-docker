@@ -93,7 +93,9 @@ esac
 backend="$1"
 url="$2"
 image="${YT_WHISPER_IMAGE:-yt-whisper-docker:$backend}"
-out_dir="$(realpath -m "${YT_WHISPER_OUTPUT_DIR:-$PWD/output}")"
+# --: a relative dir such as -x is a path, not a realpath option. A failed
+# realpath must not leave out_dir empty, which would put the run under /.
+out_dir="$(realpath -m -- "${YT_WHISPER_OUTPUT_DIR:-$PWD/output}")" || exit 1
 fmt="${YT_WHISPER_YTDLP_FORMAT:-bestaudio/best}"
 cookie_source="none"
 detected_raw=""

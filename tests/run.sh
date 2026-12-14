@@ -1424,6 +1424,33 @@ if [[ "$(<$case_dir/rc-wrapper)" != 141 || "$(<$case_dir/rc-entry)" != 141 ]]; t
 elif (( ${#left} )); then bad "left: ${left[*]}"
 else ok; fi
 
+current="wrapper and entrypoint: an output dir and cookie file whose names start with - are paths"
+new_case dash-paths
+: >"$case_dir/model.bin"
+print -r -- "# Netscape HTTP Cookie File" >"$case_dir/-c.txt"
+(
+  cd "$case_dir" || exit 1
+  YT_WHISPER_COOKIES=-c.txt YT_WHISPER_OUTPUT_DIR=-w "$ROOT_DIR/yt-whisper-docker" cpu "$URL" >"$case_dir/stdout" 2>"$case_dir/stderr"
+  print -r -- $? >"$case_dir/rc-wrapper"
+  YT_WHISPER_COOKIES=-c.txt YT_WHISPER_OUTPUT_DIR=-e YT_WHISPER_MODEL_FILE="$case_dir/model.bin" "$TEST_SH" "$ROOT_DIR/yt-whisper" "$URL" >"$case_dir/stdout-entry" 2>>"$case_dir/stderr"
+  print -r -- $? >"$case_dir/rc-entry"
+)
+if [[ "$(<$case_dir/rc-wrapper)" != 0 || "$(<$case_dir/rc-entry)" != 0 ]]; then bad "rc wrapper=$(<$case_dir/rc-wrapper) entrypoint=$(<$case_dir/rc-entry) $(<$case_dir/stderr)"
+elif [[ ! -f "$case_dir/-w/transcripts/Test_Title-abc123.txt" || ! -f "$case_dir/-e/transcripts/Test_Title-abc123.txt" ]]; then bad "transcripts: $(cd "$case_dir" && find . -name '*.txt')"
+else ok; fi
+
+current="wrapper: a failing realpath stops the run before any work"
+new_case wrapper-realpath-fail
+mkdir -p "$case_dir/bin"
+print -r -- $'#!/bin/sh\necho "realpath stub: failed" >&2\nexit 1' >"$case_dir/bin/realpath"; chmod +x "$case_dir/bin/realpath"
+PATH="$case_dir/bin:$PATH" run_wrapper cpu "$URL"
+rc=$?
+# Before the fix the run went on with an empty output dir: mkdir /audio ...
+if (( rc != 1 )); then bad "rc=$rc $(<$case_dir/stderr)"
+elif [[ "$(<$case_dir/stderr)" != "realpath stub: failed" ]]; then bad "went on: $(<$case_dir/stderr)"
+elif [[ -s "$STUB_LOG" || -s "$STUB_DOCKER_LOG" ]]; then bad "work done: $(<$case_dir/stderr)"
+else ok; fi
+
 current="images: both Dockerfiles run as nobody with a writable yt-dlp cache"
 msg=""
 for f in Dockerfile Dockerfile.nvidia; do
