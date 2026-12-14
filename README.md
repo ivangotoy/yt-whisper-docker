@@ -146,7 +146,7 @@ Generated paths:
     transcripts/
     logs/
 
-By default, downloaded audio and temporary WAV are deleted after successful transcription. Use `YT_WHISPER_KEEP_TEMP=1` to keep them. The wrapper keeps the download in the format YouTube serves for `YT_WHISPER_YTDLP_FORMAT` (often `.webm` or `.m4a`, a video file when only `best` matches); the container's `ffmpeg` decodes it to the WAV.
+By default, downloaded audio and temporary WAV are deleted after successful transcription. Use `YT_WHISPER_KEEP_TEMP=1` to keep them. The wrapper keeps the download in the format YouTube serves for `YT_WHISPER_YTDLP_FORMAT` (often `.webm` or `.m4a`, a video file when only `best` matches); the container's `ffmpeg` decodes it to the WAV. The messages of that `ffmpeg` (for example `Error parsing Opus packet header.` on some YouTube opus streams) go to the run log in `logs/`, before whisper's output, not to the terminal.
 
 During the download `yt-dlp` keeps `.part` and fragment files in a per-run `audio/.yt-whisper-tmp.*` directory and moves only the finished file into `audio/`. The 30 s clip and WAV of a whisper language detection live in such a directory too. That directory is removed when the download or detection ends, fails or is interrupted.
 

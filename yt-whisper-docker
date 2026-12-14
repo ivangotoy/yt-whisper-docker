@@ -363,9 +363,11 @@ txt="$out_dir/transcripts/$stem.txt"
 log="$out_dir/logs/$stem.log"
 rm -f -- "$out_dir/transcripts/$stem".{txt,srt,vtt,json,csv,lrc} "$log"
 
+# ffmpeg's messages (for example on YouTube's opus streams) go to the run log
+# with whisper's, not to the terminal; the log is shown when the run fails.
 run_container "$out_dir" -e REL="$rel" -e STEM="$stem" -e WHISPER_LANG="$lang" -e TRANSLATE_ARG="$translate_arg" -e OUTPUT_ARGS="$output_args" -- '
-ffmpeg -nostdin -hide_banner -loglevel error -y -i "/out/$REL" -ar 16000 -ac 1 -c:a pcm_s16le "/out/wav/$STEM.wav"
-whisper-cli -m "$model" -f "/out/wav/$STEM.wav" -l "$WHISPER_LANG" -t "$threads" ${NO_GPU_ARG:+$NO_GPU_ARG} ${TRANSLATE_ARG:-} -mc "${YT_WHISPER_MAX_CONTEXT:-0}" ${OUTPUT_ARGS:-} -of "/out/transcripts/$STEM" >"/out/logs/$STEM.log" 2>&1
+ffmpeg -nostdin -hide_banner -loglevel error -y -i "/out/$REL" -ar 16000 -ac 1 -c:a pcm_s16le "/out/wav/$STEM.wav" 2>"/out/logs/$STEM.log"
+whisper-cli -m "$model" -f "/out/wav/$STEM.wav" -l "$WHISPER_LANG" -t "$threads" ${NO_GPU_ARG:+$NO_GPU_ARG} ${TRANSLATE_ARG:-} -mc "${YT_WHISPER_MAX_CONTEXT:-0}" ${OUTPUT_ARGS:-} -of "/out/transcripts/$STEM" >>"/out/logs/$STEM.log" 2>&1
 '
 rc=$?
 (( rc == 0 )) || { printf 'docker run failed with exit code %s\nlog: %s\n' "$rc" "$log" >&2; tail -80 "$log" >&2 2>/dev/null || true; exit 1; }

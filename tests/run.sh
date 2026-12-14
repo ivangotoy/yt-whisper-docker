@@ -142,6 +142,7 @@ in=""
 prev=""
 for a; do [ "$prev" = -i ] && in="$a"; prev="$a"; last="$a"; done
 [ -f "$in" ] || { echo "ffmpeg stub: no input $in" >&2; exit 1; }
+[ -z "${STUB_FFMPEG_STDERR:-}" ] || printf '%s\n' "$STUB_FFMPEG_STDERR" >&2
 printf 'wav\n' >"$last"
 EOF
 # whisper-cli writes the output files its -o* flags ask for; every call's
@@ -283,7 +284,7 @@ new_case() {
   : >"$STUB_LOG"; : >"$STUB_DOCKER_LOG"; : >"$STUB_WHISPER_LOG"
   rm -f -- "$STUB_READY" "$STUB_READY.done" "$STUB_READY.killed"
   export STUB_GPG_LOG="$case_dir/gpg.calls"
-  unset STUB_PROBE_SLEEP STUB_DOCKER_SLEEP STUB_WHISPER_LOG_TEXT STUB_NO_IMAGE STUB_LANG STUB_PROBE_FAIL STUB_DOWNLOAD_FAIL STUB_DOWNLOAD_SLEEP STUB_WHISPER_SLEEP STUB_DETECT_LANG STUB_DETECT_SLEEP STUB_NO_TRANSCRIPT \
+  unset STUB_PROBE_SLEEP STUB_DOCKER_SLEEP STUB_WHISPER_LOG_TEXT STUB_NO_IMAGE STUB_LANG STUB_PROBE_FAIL STUB_DOWNLOAD_FAIL STUB_DOWNLOAD_SLEEP STUB_WHISPER_SLEEP STUB_DETECT_LANG STUB_DETECT_SLEEP STUB_NO_TRANSCRIPT STUB_FFMPEG_STDERR \
     YT_WHISPER_LANG YT_WHISPER_COOKIES YT_WHISPER_COOKIES_FROM_BROWSER YT_WHISPER_KEEP_TEMP
   export PATH="$stubs:$ORIG_PATH"
 }
@@ -1356,6 +1357,17 @@ elif [[ " $dl " == *" -x "* || " $dl " == *" --audio-format "* || " $dl " == *" 
 elif ! grep -qx 'REL=audio/Test_Title-abc123.webm' "$STUB_DOCKER_LOG"; then bad "$(<$STUB_DOCKER_LOG)"
 elif [[ "$(cd "$o" && find audio wav transcripts -type f | sort)" != $'audio/Test_Title-abc123.webm\ntranscripts/Test_Title-abc123.srt\ntranscripts/Test_Title-abc123.txt\nwav/Test_Title-abc123.wav' ]]; then bad "files: $(cd "$o" && find audio wav transcripts -type f)"
 elif ! grep -qx "$o/transcripts/Test_Title-abc123.txt" "$case_dir/stdout"; then bad "$(<$case_dir/stdout)"
+else ok; fi
+
+current="wrapper: ffmpeg messages of the transcription container go to the run log, not the terminal"
+new_case wrapper-ffmpeg-stderr
+STUB_FFMPEG_STDERR='[opus @ 0x0] Error parsing Opus packet header.' run_wrapper cpu "$URL"
+rc=$?
+log="$case_dir/out/logs/Test_Title-abc123.log"
+if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
+elif grep -q 'Error parsing Opus' "$case_dir/stderr"; then bad "on the terminal: $(<$case_dir/stderr)"
+elif ! grep -qx '\[opus @ 0x0\] Error parsing Opus packet header.' "$log"; then bad "not in the log: $(<$log)"
+elif ! grep -qx 'whisper_backend_init_gpu: using Vulkan0 backend' "$log"; then bad "whisper output lost: $(<$log)"
 else ok; fi
 
 current="images: both Dockerfiles run as nobody with a writable yt-dlp cache"
