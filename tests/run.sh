@@ -15,6 +15,10 @@ TEST_SH="${YT_WHISPER_TEST_SH:-sh}"
 unset -m 'YT_WHISPER_*'
 work="$(mktemp -d "$ROOT_DIR/tests/.tmp.XXXXXX")" || exit 1
 trap 'rm -rf -- "$work"' EXIT
+# zsh runs no EXIT trap when a signal ends it.
+trap 'rm -rf -- "$work"; exit 129' HUP
+trap 'rm -rf -- "$work"; exit 130' INT
+trap 'rm -rf -- "$work"; exit 143' TERM
 stubs="$work/stubs"
 mkdir -p "$stubs"
 pass=0
