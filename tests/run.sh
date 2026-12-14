@@ -183,17 +183,68 @@ for e in $exts; do
   esac
 done
 EOF
-# curl and git for scripts/update-pins.sh: the latest yt-dlp nightly, its
-# SHA2-256SUMS and the whisper.cpp master commit, all made up.
+# curl, gpg and git for scripts/update-pins.sh: the latest yt-dlp nightly,
+# its SHA2-256SUMS, signature and release key, and the whisper.cpp master
+# commit, all made up.
 mkdir -p "$stubs/pins"
 cat >"$stubs/pins/curl" <<'EOF'
 #!/usr/bin/env zsh
-if [[ " $* " == *" -w "* ]]; then
-  print -rn -- "https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/tag/2031.01.02.030405"
-else
-  print -r -- "${STUB_PIN_SHA-$(printf 'ab%.0s' {1..32})}  yt-dlp_linux"
-  print -r -- "$(printf 'cd%.0s' {1..32})  yt-dlp_linux.zip"
-fi
+out="" url=""
+while (( $# )); do
+  case "$1" in
+    -w) print -rn -- "https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/tag/2031.01.02.030405"; exit 0 ;;
+    -o) out="$2"; shift ;;
+    -*) ;;
+    *) url="$1" ;;
+  esac
+  shift
+done
+[[ -n "$out" ]] || out=/dev/stdout
+case "$url" in
+  */2031.01.02.030405/SHA2-256SUMS)
+    { print -r -- "${STUB_PIN_SHA-$(printf 'ab%.0s' {1..32})}  yt-dlp_linux"
+      print -r -- "$(printf 'cd%.0s' {1..32})  yt-dlp_linux.zip"; } >"$out" ;;
+  */2031.01.02.030405/SHA2-256SUMS.sig) [[ -z "${STUB_PIN_NO_SIG:-}" ]] || exit 22; print -r -- "made-up signature" >"$out" ;;
+  https://raw.githubusercontent.com/yt-dlp/yt-dlp/master/public.key) print -r -- "made-up key" >"$out" ;;
+  *) exit 22 ;;
+esac
+EOF
+# gpg: answers with made-up keys and signatures. STUB_GPG_FPRS lists the
+# primary keys the imported key file holds, STUB_GPG_SIGNER the primary key
+# of a good signature, STUB_GPG_BAD_SIG makes the signature bad. Every call
+# must name a --homedir that exists; it is logged to $STUB_GPG_LOG.
+cat >"$stubs/pins/gpg" <<'EOF'
+#!/usr/bin/env zsh
+pin=AC0CBBE6848D6A873464AF4E57CF65933B5A7581
+home="" mode=""
+while (( $# )); do
+  case "$1" in
+    --homedir) home="$2"; shift ;;
+    --import) mode=import ;;
+    --fingerprint) mode=fpr ;;
+    --verify) mode=verify ;;
+  esac
+  shift
+done
+print -r -- "$mode $home" >>"$STUB_GPG_LOG"
+[[ -n "$home" && -d "$home" ]] || exit 2
+case "$mode" in
+  import) exit 0 ;;
+  fpr)
+    for f in ${=STUB_GPG_FPRS-$pin}; do
+      print -r -- "pub:-:4096:1:0123456789ABCDEF:1700000000:::-:::scESC::::::23::0:"
+      print -r -- "fpr:::::::::$f:"
+      print -r -- "sub:-:4096:1:FEDCBA9876543210:1700000000::::::s::::::23:"
+      print -r -- "fpr:::::::::$(printf '0F%.0s' {1..20}):"
+    done ;;
+  verify)
+    if [[ -n "${STUB_GPG_BAD_SIG:-}" ]]; then
+      print -r -- "[GNUPG:] BADSIG 0123456789ABCDEF made-up"
+      exit 1
+    fi
+    print -r -- "[GNUPG:] GOODSIG 0123456789ABCDEF made-up"
+    print -r -- "[GNUPG:] VALIDSIG $(printf '0F%.0s' {1..20}) 2031-01-02 1924991045 0 4 0 1 10 00 ${STUB_GPG_SIGNER-$pin}" ;;
+esac
 EOF
 cat >"$stubs/pins/docker" <<'EOF'
 #!/usr/bin/env zsh
@@ -224,6 +275,7 @@ new_case() {
   export STUB_WHISPER_LOG="$case_dir/whisper.calls" STUB_READY="$case_dir/ready"
   : >"$STUB_LOG"; : >"$STUB_DOCKER_LOG"; : >"$STUB_WHISPER_LOG"
   rm -f -- "$STUB_READY" "$STUB_READY.done" "$STUB_READY.killed"
+  export STUB_GPG_LOG="$case_dir/gpg.calls"
   unset STUB_PROBE_SLEEP STUB_DOCKER_SLEEP STUB_WHISPER_LOG_TEXT STUB_NO_IMAGE STUB_LANG STUB_PROBE_FAIL STUB_DOWNLOAD_FAIL STUB_DOWNLOAD_SLEEP STUB_WHISPER_SLEEP STUB_DETECT_LANG STUB_DETECT_SLEEP STUB_NO_TRANSCRIPT \
     YT_WHISPER_LANG YT_WHISPER_COOKIES YT_WHISPER_COOKIES_FROM_BROWSER YT_WHISPER_KEEP_TEMP
   export PATH="$stubs:$ORIG_PATH"
@@ -620,6 +672,36 @@ elif [[ "$(pins "$tree/Dockerfile")" != "$(pins "$tree/Dockerfile.nvidia")" ]]; 
 elif [[ "$(diff "$ROOT_DIR/README.md" "$tree/README.md" | grep '^>')" != *'pinned commit `121212121212`'*'pinned yt-dlp nightly `2031.01.02.030405`'* ]]; then bad "README: $(diff "$ROOT_DIR/README.md" "$tree/README.md")"
 elif (( $(diff "$ROOT_DIR/README.md" "$tree/README.md" | grep -c '^>') != 2 )); then bad "README: $(diff "$ROOT_DIR/README.md" "$tree/README.md")"
 else ok; fi
+
+current="update-pins: SHA2-256SUMS is checked in a private keyring that is removed afterwards"
+new_case pins-gpg
+pin_tree tree
+export STUB_GPG_LOG="$case_dir/gpg.calls"
+: >"$STUB_GPG_LOG"
+PATH="$stubs/pins:$PATH" "$tree/scripts/update-pins.sh" >"$case_dir/stdout" 2>"$case_dir/stderr"
+rc=$?
+homes=(${(u)${(f)"$(cut -d' ' -f2- "$STUB_GPG_LOG")"}})
+if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
+elif [[ "$(cut -d' ' -f1 "$STUB_GPG_LOG" | tr '\n' ' ')" != "import fpr verify " ]]; then bad "gpg calls: $(<$STUB_GPG_LOG)"
+elif (( ${#homes} != 1 )) || [[ "${homes[1]}" == "$HOME"* || -e "${homes[1]}" ]]; then bad "keyring: ${homes[*]}"
+elif ! grep -qx 'SHA2-256SUMS of 2031.01.02.030405: good signature by AC0CBBE6848D6A873464AF4E57CF65933B5A7581' "$case_dir/stderr"; then bad "$(<$case_dir/stderr)"
+else ok; fi
+
+current="update-pins: a missing, bad or foreign signature or key changes no file"
+new_case pins-gpg-bad
+msg=""
+other="$(printf '1E%.0s' {1..20})"
+pin=AC0CBBE6848D6A873464AF4E57CF65933B5A7581
+n=0
+for v in STUB_PIN_NO_SIG=1 STUB_GPG_BAD_SIG=1 STUB_GPG_FPRS="$other" STUB_GPG_FPRS="$pin $other" STUB_GPG_SIGNER="$other" STUB_GPG_SIGNER=; do
+  pin_tree "tree-$((++n))"
+  : >"$STUB_GPG_LOG"
+  env "$v" PATH="$stubs/pins:$PATH" "$tree/scripts/update-pins.sh" >"$case_dir/stdout" 2>"$case_dir/stderr"
+  rc=$?
+  (( rc == 1 )) || msg+="$v: rc=$rc; "
+  cmp -s "$tree/Dockerfile" "$ROOT_DIR/Dockerfile" && cmp -s "$tree/Dockerfile.nvidia" "$ROOT_DIR/Dockerfile.nvidia" && cmp -s "$tree/README.md" "$ROOT_DIR/README.md" || msg+="$v: files changed; "
+done
+if [[ -n "$msg" ]]; then bad "$msg"; else ok; fi
 
 current="update-pins: a missing checksum changes no file"
 new_case pins-bad

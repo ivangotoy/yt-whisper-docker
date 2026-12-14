@@ -70,7 +70,7 @@ The base images (`ubuntu:26.04`, `nvidia/cuda:13.3.0-devel-ubuntu26.04` and `nvi
     YT_DLP_URL=https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest/download/yt-dlp_linux YT_DLP_SHA256= \
     ./scripts/build.sh amd
 
-To move the pins to the latest whisper.cpp `master` commit, the newest yt-dlp nightly (with its sha256) and the current digests of the base image tags, run the following, review `git diff`, then build. It rewrites the `ARG` defaults in both Dockerfiles and the values quoted above; the model pin and the base image tags stay. It needs `git`, `curl` and `docker buildx`.
+To move the pins to the latest whisper.cpp `master` commit, the newest yt-dlp nightly (with its sha256) and the current digests of the base image tags, run the following, review `git diff`, then build. It rewrites the `ARG` defaults in both Dockerfiles and the values quoted above; the model pin and the base image tags stay. It takes the yt-dlp sha256 from the release's `SHA2-256SUMS` only after `gpg` has verified `SHA2-256SUMS.sig` with the yt-dlp release key (fetched from the yt-dlp repository and checked against the primary key fingerprint `AC0CBBE6848D6A873464AF4E57CF65933B5A7581` pinned in the script, in a temporary keyring); any failed step writes no file. It needs `git`, `curl`, `gpg` and `docker buildx`.
 
     ./scripts/update-pins.sh
 
@@ -185,4 +185,4 @@ It writes to `/out` (`YT_WHISPER_OUTPUT_DIR`) and reads `YT_WHISPER_LANG`, `YT_W
 
     ./tests/run.sh
 
-The tests run offline: `yt-dlp`, `docker`, `ffmpeg` and `whisper-cli` are replaced by stubs, so no network, image or GPU is needed. They need `zsh`, `sh` and `setsid`. `scripts/update-pins.sh` is tested with stubbed `curl` and `git` on a copy of the files it rewrites.
+The tests run offline: `yt-dlp`, `docker`, `ffmpeg` and `whisper-cli` are replaced by stubs, so no network, image or GPU is needed. They need `zsh`, `sh` and `setsid`. `scripts/update-pins.sh` is tested with stubbed `curl`, `gpg`, `git` and `docker` on a copy of the files it rewrites.
