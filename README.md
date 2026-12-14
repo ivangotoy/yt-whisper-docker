@@ -156,6 +156,19 @@ Errors go to stderr; the `READY_*` result lines go to stdout: `READY_TEXT_FILE`,
 
 Each run uses a uniquely named container (`yt-whisper-PID-RANDOM`). On Ctrl-C, `SIGTERM` or `SIGHUP` the wrapper kills that container, deletes the downloaded audio and partial WAV (unless `YT_WHISPER_KEEP_TEMP=1`), and exits with 130, 143 or 129.
 
+## Troubleshooting
+
+Every message below goes to stderr; `--help` lists all variables.
+
+- `downloaded audio not found`, or `language detection failed: clip download`, usually after a yt-dlp error such as "Sign in to confirm you're not a bot": YouTube refused the download. Pass the cookies of a browser that is signed in to YouTube (`YT_WHISPER_COOKIES_FROM_BROWSER=firefox`, or a cookie file in `YT_WHISPER_COOKIES`) and update the host `yt-dlp`. The `COOKIE_SOURCE=` line shows which cookies the wrapper used (`none` when no browser profile worked).
+- `image not found locally and could not be pulled`: build the image (`./scripts/build.sh BACKEND`) or point `YT_WHISPER_IMAGE` at an existing one.
+- `/dev/dri not found` (amd): the host has no DRM device; use the `cpu` backend or pass the GPU to this machine or VM.
+- `AMD/Vulkan backend was not verified in whisper log`: whisper.cpp found no Vulkan device or failed to start it. The lines printed after the message come from the whisper log; check that the host user can open `/dev/dri/renderD*` and that the Mesa Vulkan driver supports the GPU.
+- `NVIDIA/CUDA backend was not verified in whisper log`: the container did not get a CUDA device; check the NVIDIA driver and the NVIDIA Container Toolkit. `YT_WHISPER_REQUIRE_GPU=0` accepts a run that fell back to the CPU.
+- `language mismatch: detected=X requested=Y`: the language forced with `YT_WHISPER_LANG` differs from the video metadata or from whisper's detection. Fix `YT_WHISPER_LANG`, or set `YT_WHISPER_ALLOW_LANG_MISMATCH=1` to transcribe anyway (this also skips the whisper detection).
+- `YT_WHISPER_LANG not supported by whisper.cpp`, `YT_WHISPER_TRANSLATE must be 0 or 1`, `YT_WHISPER_OUTPUT_FORMATS: unknown format`: a variable has a value the scripts do not accept; they exit with 2 before any download.
+- Permission errors in the output directory: the image runs as `nobody`, so a direct `docker run` needs `--user "$(id -u):$(id -g)"`, and files that older root images left behind need a one-time `sudo chown -R "$(id -u):$(id -g)"` of the output directory.
+
 ## Direct image use
 
 The image entrypoint `yt-whisper URL` runs the whole pipeline inside the container, including the download with the image's own `yt-dlp`:
