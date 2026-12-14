@@ -26,5 +26,4 @@ releases: every change lands on `main` and is listed under Unreleased.
 
 ### Fixed
 
-- `scripts/update-pins.sh` left the gpg-agent of its temporary keyring running after it exited; it now stops it with `gpgconf --kill all` before it removes the keyring.
 - README said every run writes a `.srt`; with `YT_WHISPER_OUTPUT_FORMATS` it is written only when `srt` is listed (the default).

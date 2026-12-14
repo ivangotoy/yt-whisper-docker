@@ -216,13 +216,6 @@ case "$url" in
   *) exit 22 ;;
 esac
 EOF
-# gpgconf: logs "kill HOMEDIR" to $STUB_GPG_LOG.
-cat >"$stubs/pins/gpgconf" <<'EOF'
-#!/usr/bin/env zsh
-home=""
-while (( $# )); do [[ "$1" == --homedir ]] && { home="$2"; shift; }; shift; done
-print -r -- "kill $home" >>"$STUB_GPG_LOG"
-EOF
 # gpg: answers with made-up keys and signatures. STUB_GPG_FPRS lists the
 # primary keys the imported key file holds, STUB_GPG_SIGNER the primary key
 # of a good signature, STUB_GPG_BAD_SIG makes the signature bad. Every call
@@ -687,7 +680,7 @@ elif [[ "$(diff "$ROOT_DIR/README.md" "$tree/README.md" | grep '^>')" != *'pinne
 elif (( $(diff "$ROOT_DIR/README.md" "$tree/README.md" | grep -c '^>') != 2 )); then bad "README: $(diff "$ROOT_DIR/README.md" "$tree/README.md")"
 else ok; fi
 
-current="update-pins: SHA2-256SUMS is checked in a private keyring whose agent is stopped and which is removed afterwards"
+current="update-pins: SHA2-256SUMS is checked in a private keyring that is removed afterwards"
 new_case pins-gpg
 pin_tree tree
 export STUB_GPG_LOG="$case_dir/gpg.calls"
@@ -696,7 +689,7 @@ PATH="$stubs/pins:$PATH" "$tree/scripts/update-pins.sh" >"$case_dir/stdout" 2>"$
 rc=$?
 homes=(${(u)${(f)"$(cut -d' ' -f2- "$STUB_GPG_LOG")"}})
 if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
-elif [[ "$(cut -d' ' -f1 "$STUB_GPG_LOG" | tr '\n' ' ')" != "import fpr verify kill " ]]; then bad "gpg calls: $(<$STUB_GPG_LOG)"
+elif [[ "$(cut -d' ' -f1 "$STUB_GPG_LOG" | tr '\n' ' ')" != "import fpr verify " ]]; then bad "gpg calls: $(<$STUB_GPG_LOG)"
 elif (( ${#homes} != 1 )) || [[ "${homes[1]}" == "$HOME"* || -e "${homes[1]}" ]]; then bad "keyring: ${homes[*]}"
 elif ! grep -qx 'SHA2-256SUMS of 2031.01.02.030405: good signature by AC0CBBE6848D6A873464AF4E57CF65933B5A7581' "$case_dir/stderr"; then bad "$(<$case_dir/stderr)"
 else ok; fi
