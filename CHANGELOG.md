@@ -15,3 +15,7 @@ releases: every change lands on `main` and is listed under Unreleased.
 - `YT_WHISPER_OUTPUT_FORMATS` (default `txt,srt`) on the wrapper and the image entrypoint: any of `txt`, `srt`, `vtt`, `json`, `csv`, `lrc`, with a `READY_<FORMAT>_FILE` result line for each extra format; `txt` is always written; an unknown or empty entry exits 2 before any download. A run now also removes stale `.vtt`, `.json`, `.csv` and `.lrc` transcripts of the same video.
 - A test that runs the language list and normalisation of the wrapper (zsh) and of the image entrypoint (sh) on every code and alias either knows and fails when they differ.
 - README troubleshooting section: YouTube bot check and cookies, missing image, GPU backend checks, language guard, rejected values, output directory permissions.
+
+### Fixed
+
+- README said every run writes a `.srt`; with `YT_WHISPER_OUTPUT_FORMATS` it is written only when `srt` is listed (the default).

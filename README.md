@@ -150,7 +150,7 @@ By default, downloaded audio and temporary WAV are deleted after successful tran
 
 During the download `yt-dlp` keeps `.part` and fragment files in a per-run `audio/.yt-whisper-tmp.*` directory and moves only the finished file into `audio/`. The 30 s clip and WAV of a whisper language detection live in such a directory too. That directory is removed when the download or detection ends, fails or is interrupted.
 
-`transcripts/` holds `TITLE-ID.txt` and `TITLE-ID.srt`, plus one file per extra format in `YT_WHISPER_OUTPUT_FORMATS` (`.vtt`, `.json`, `.csv`, `.lrc`). A run first removes the transcripts of all six formats left for the same video by an earlier run.
+`transcripts/` holds `TITLE-ID.txt` (always) and one file per other format in `YT_WHISPER_OUTPUT_FORMATS` (`.srt` by default; `.vtt`, `.json`, `.csv`, `.lrc` when asked for). A run first removes the transcripts of all six formats left for the same video by an earlier run.
 
 Errors go to stderr; the `READY_*` result lines go to stdout: `READY_TEXT_FILE`, `READY_SRT_FILE`, then `READY_VTT_FILE`, `READY_JSON_FILE`, `READY_CSV_FILE`, `READY_LRC_FILE` for the formats asked for (in this order, `READY_SRT_FILE` only when `srt` is asked for), and `READY_LOG_FILE`, each followed by the path on the next line.
 
