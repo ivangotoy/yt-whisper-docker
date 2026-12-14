@@ -73,6 +73,42 @@ run_child() {
   return "$1"
 }
 
+show_help() {
+  cat <<'EOF'
+usage: yt-whisper URL
+
+Downloads the audio of URL with yt-dlp, converts it with ffmpeg and transcribes
+it with whisper-cli. Prints the transcript, then READY_TEXT_FILE,
+READY_SRT_FILE and READY_LOG_FILE, each followed by a path.
+
+Environment:
+  YT_WHISPER_OUTPUT_DIR            output directory (default /out)
+  YT_WHISPER_LANG                  force a language code such as en or de
+                                   (default auto: the video metadata, else
+                                   whisper's own detection)
+  YT_WHISPER_ALLOW_LANG_MISMATCH   1: transcribe even if the forced language
+                                   differs from the detected one
+  YT_WHISPER_PROBE_ONLY            1: print the detected language and exit
+  YT_WHISPER_COOKIES               cookie file for yt-dlp
+  YT_WHISPER_COOKIES_FROM_BROWSER  yt-dlp --cookies-from-browser value
+  YT_WHISPER_YTDLP_FORMAT          yt-dlp format (default ba[ext=m4a]/ba)
+  YT_WHISPER_MODEL                 model name, selects /models/MODEL/ggml-MODEL.bin
+                                   (default: the image build value, large-v3)
+  YT_WHISPER_MODEL_FILE            model path (overrides YT_WHISPER_MODEL)
+  YT_WHISPER_THREADS               whisper-cli -t (default nproc)
+  YT_WHISPER_MAX_CONTEXT           whisper-cli -mc (default 0)
+  YT_WHISPER_NO_GPU                1: run whisper-cli on the CPU (-ng)
+  YT_WHISPER_KEEP_TEMP             1: keep the downloaded audio and WAV
+
+Exit status: 0 done, 1 error, 2 usage error or unsupported value,
+129/130/143 after SIGHUP/SIGINT/SIGTERM.
+EOF
+}
+
+case "${1:-}" in
+  -h|--help) show_help; exit 0 ;;
+esac
+
 if [ "$#" -ne 1 ]; then
   printf 'usage: yt-whisper URL\n' >&2
   exit 2

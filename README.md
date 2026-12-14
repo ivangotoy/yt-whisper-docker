@@ -88,6 +88,8 @@ Run NVIDIA / CUDA:
 
     ./scripts/run.sh nvidia 'https://www.youtube.com/watch?v=VIDEO_ID'
 
+`./scripts/run.sh --help` (or `-h`) prints the usage and every variable the wrapper reads, and exits 0.
+
 Use a custom image tag:
 
     YT_WHISPER_IMAGE=registry.example.com/yt-whisper-docker:amd ./scripts/run.sh amd URL
@@ -155,6 +157,8 @@ Each run uses a uniquely named container (`yt-whisper-PID-RANDOM`). On Ctrl-C, `
 The image entrypoint `yt-whisper URL` runs the whole pipeline inside the container, including the download with the image's own `yt-dlp`:
 
     docker run --rm --user "$(id -u):$(id -g)" --device /dev/dri --group-add "$(stat -c %g /dev/dri/renderD128)" -v "$PWD/output:/out" yt-whisper-docker:amd 'https://www.youtube.com/watch?v=VIDEO_ID'
+
+`docker run --rm yt-whisper-docker:amd --help` prints the entrypoint's usage and variables.
 
 The image runs as `nobody` (uid 65534), not root; `--user` runs it as the caller, so the files in `/out` belong to the caller. Output directories written by earlier root images hold root-owned files: `sudo chown -R "$(id -u):$(id -g)"` them once, or a re-run cannot replace them.
 

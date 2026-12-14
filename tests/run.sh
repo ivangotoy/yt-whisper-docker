@@ -1029,6 +1029,48 @@ elif ! grep -q '^usage: ' "$case_dir/stderr"; then bad "$(<$case_dir/stderr)"
 elif [[ -s "$STUB_DOCKER_LOG" ]]; then bad "docker ran: $(<$STUB_DOCKER_LOG)"
 else ok; fi
 
+# help_names FILE: the YT_WHISPER_* names a help text lists.
+help_names() { grep -oE '^  YT_WHISPER_[A-Z_]+' "$1" | sed 's/^ *//' | sort -u; }
+# read_names SCRIPT EXCLUDE...: the YT_WHISPER_* variables SCRIPT expands.
+read_names() {
+  local f="$1"; shift
+  grep -oE '\$\{?YT_WHISPER_[A-Z_]+' "$f" | sed 's/^\${\{0,1\}//' | sort -u | grep -vxF -f <(print -rl -- "$@" _)
+}
+
+current="wrapper: -h and --help print the usage and every variable it reads, and do nothing else"
+new_case wrapper-help
+msg=""
+for opt in -h --help; do
+  run_wrapper "$opt"
+  rc=$?
+  (( rc == 0 )) || msg+="$opt rc=$rc; "
+  [[ "$(head -1 "$case_dir/stdout")" == "usage: $ROOT_DIR/yt-whisper-docker cpu|amd|nvidia URL" ]] || msg+="$opt usage line: $(head -1 "$case_dir/stdout"); "
+  [[ -s "$case_dir/stderr" ]] && msg+="$opt stderr: $(<$case_dir/stderr); "
+done
+# YT_WHISPER_TEST_DRI is a test hook; YT_WHISPER_MODEL is read inside the
+# container from the image environment, never from the host.
+names="$(read_names "$ROOT_DIR/yt-whisper-docker" YT_WHISPER_TEST_DRI YT_WHISPER_MODEL)"
+if [[ -n "$msg" ]]; then bad "$msg"
+elif [[ "$(help_names "$case_dir/stdout")" != "$names" ]]; then bad "$(diff <(help_names "$case_dir/stdout") <(print -r -- "$names"))"
+elif [[ -s "$STUB_LOG" || -e "$case_dir/out" && -n "$(ls -A "$case_dir/out")" ]]; then bad "work done"
+else ok; fi
+
+current="entrypoint: -h and --help print the usage and every variable it reads, before any check"
+new_case entry-help
+msg=""
+for opt in -h --help; do
+  run_entry "$opt"
+  rc=$?
+  (( rc == 0 )) || msg+="$opt rc=$rc $(<$case_dir/stderr); "
+  [[ "$(head -1 "$case_dir/stdout")" == "usage: yt-whisper URL" ]] || msg+="$opt usage line: $(head -1 "$case_dir/stdout"); "
+  [[ -s "$case_dir/stderr" ]] && msg+="$opt stderr: $(<$case_dir/stderr); "
+done
+names="$(read_names "$ROOT_DIR/yt-whisper")"
+if [[ -n "$msg" ]]; then bad "$msg"
+elif [[ "$(help_names "$case_dir/stdout")" != "$names" ]]; then bad "$(diff <(help_names "$case_dir/stdout") <(print -r -- "$names"))"
+elif [[ -s "$STUB_LOG" || -s "$STUB_WHISPER_LOG" ]]; then bad "work done"
+else ok; fi
+
 current="images: both Dockerfiles run as nobody with a writable yt-dlp cache"
 msg=""
 for f in Dockerfile Dockerfile.nvidia; do
