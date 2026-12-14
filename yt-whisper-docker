@@ -55,7 +55,8 @@ show_help() {
 
 Downloads the audio of URL with host yt-dlp and transcribes it with whisper.cpp
 in the image of the chosen backend. Result lines go to stdout: READY_TEXT_FILE,
-READY_SRT_FILE and READY_LOG_FILE, each followed by a path.
+READY_SRT_FILE (and READY_<FORMAT>_FILE for each other output format) and
+READY_LOG_FILE, each followed by a path.
 
 Environment:
   YT_WHISPER_OUTPUT_DIR            output directory (default ./output)
@@ -66,6 +67,8 @@ Environment:
                                    differs from the detected one
   YT_WHISPER_TRANSLATE             1: translate the speech to English
                                    (whisper-cli -tr; default 0)
+  YT_WHISPER_OUTPUT_FORMATS        comma list of txt, srt, vtt, json, csv, lrc
+                                   (default txt,srt; txt is always written)
   YT_WHISPER_COOKIES               cookie file for yt-dlp
   YT_WHISPER_COOKIES_FROM_BROWSER  yt-dlp --cookies-from-browser value
                                    (default: try the local browser profiles)
@@ -197,6 +200,27 @@ case "${YT_WHISPER_TRANSLATE:-0}" in
   1) translate_arg="-tr" ;;
   *) printf 'YT_WHISPER_TRANSLATE must be 0 or 1: %s\n' "$YT_WHISPER_TRANSLATE" >&2; exit 2 ;;
 esac
+
+# txt is always written (the run checks it); the other formats in a fixed
+# order, so the result lines do not depend on the order given.
+output_formats="${YT_WHISPER_OUTPUT_FORMATS:-txt,srt}"
+rest="$output_formats,"
+while [[ -n "$rest" ]]; do
+  f="${rest%%,*}"
+  rest="${rest#*,}"
+  case "$f" in
+    txt|srt|vtt|json|csv|lrc) ;;
+    *) printf "YT_WHISPER_OUTPUT_FORMATS: unknown format '%s' (formats: txt, srt, vtt, json, csv, lrc)\n" "$f" >&2; exit 2 ;;
+  esac
+done
+extra_formats=()
+output_args="-otxt"
+for f flag in srt -osrt vtt -ovtt json -oj csv -ocsv lrc -olrc; do
+  if [[ ",$output_formats," == *",$f,"* ]]; then
+    extra_formats+=("$f")
+    output_args+=" $flag"
+  fi
+done
 
 command -v docker >/dev/null 2>&1 || { printf 'docker not found in PATH\n' >&2; exit 1; }
 command -v yt-dlp >/dev/null 2>&1 || { printf 'yt-dlp not found in PATH\n' >&2; exit 1; }
@@ -334,13 +358,12 @@ stem="${downloaded:t:r}"
 rel="audio/${downloaded:t}"
 
 txt="$out_dir/transcripts/$stem.txt"
-srt="$out_dir/transcripts/$stem.srt"
 log="$out_dir/logs/$stem.log"
-rm -f -- "$txt" "$srt" "$log"
+rm -f -- "$out_dir/transcripts/$stem".{txt,srt,vtt,json,csv,lrc} "$log"
 
-run_container "$out_dir" -e REL="$rel" -e STEM="$stem" -e WHISPER_LANG="$lang" -e TRANSLATE_ARG="$translate_arg" -- '
+run_container "$out_dir" -e REL="$rel" -e STEM="$stem" -e WHISPER_LANG="$lang" -e TRANSLATE_ARG="$translate_arg" -e OUTPUT_ARGS="$output_args" -- '
 ffmpeg -nostdin -hide_banner -loglevel error -y -i "/out/$REL" -ar 16000 -ac 1 -c:a pcm_s16le "/out/wav/$STEM.wav"
-whisper-cli -m "$model" -f "/out/wav/$STEM.wav" -l "$WHISPER_LANG" -t "$threads" ${NO_GPU_ARG:+$NO_GPU_ARG} ${TRANSLATE_ARG:-} -mc "${YT_WHISPER_MAX_CONTEXT:-0}" -otxt -osrt -of "/out/transcripts/$STEM" >"/out/logs/$STEM.log" 2>&1
+whisper-cli -m "$model" -f "/out/wav/$STEM.wav" -l "$WHISPER_LANG" -t "$threads" ${NO_GPU_ARG:+$NO_GPU_ARG} ${TRANSLATE_ARG:-} -mc "${YT_WHISPER_MAX_CONTEXT:-0}" ${OUTPUT_ARGS:-} -of "/out/transcripts/$STEM" >"/out/logs/$STEM.log" 2>&1
 '
 rc=$?
 (( rc == 0 )) || { printf 'docker run failed with exit code %s\nlog: %s\n' "$rc" "$log" >&2; tail -80 "$log" >&2 2>/dev/null || true; exit 1; }
@@ -373,4 +396,8 @@ if [[ "${YT_WHISPER_KEEP_TEMP:-0}" != 1 ]]; then
   rm -f -- "$downloaded" "$out_dir/wav/$stem.wav"
 fi
 
-printf '\nREADY_TEXT_FILE\n%s\nREADY_SRT_FILE\n%s\nREADY_LOG_FILE\n%s\n' "$txt" "$srt" "$log"
+printf '\nREADY_TEXT_FILE\n%s\n' "$txt"
+for f in $extra_formats; do
+  printf 'READY_%s_FILE\n%s\n' "${(U)f}" "$out_dir/transcripts/$stem.$f"
+done
+printf 'READY_LOG_FILE\n%s\n' "$log"

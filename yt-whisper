@@ -79,7 +79,8 @@ usage: yt-whisper URL
 
 Downloads the audio of URL with yt-dlp, converts it with ffmpeg and transcribes
 it with whisper-cli. Prints the transcript, then READY_TEXT_FILE,
-READY_SRT_FILE and READY_LOG_FILE, each followed by a path.
+READY_SRT_FILE (and READY_<FORMAT>_FILE for each other output format) and
+READY_LOG_FILE, each followed by a path.
 
 Environment:
   YT_WHISPER_OUTPUT_DIR            output directory (default /out)
@@ -91,6 +92,8 @@ Environment:
   YT_WHISPER_PROBE_ONLY            1: print the detected language and exit
   YT_WHISPER_TRANSLATE             1: translate the speech to English
                                    (whisper-cli -tr; default 0)
+  YT_WHISPER_OUTPUT_FORMATS        comma list of txt, srt, vtt, json, csv, lrc
+                                   (default txt,srt; txt is always written)
   YT_WHISPER_COOKIES               cookie file for yt-dlp
   YT_WHISPER_COOKIES_FROM_BROWSER  yt-dlp --cookies-from-browser value
   YT_WHISPER_YTDLP_FORMAT          yt-dlp format (default ba[ext=m4a]/ba)
@@ -192,6 +195,35 @@ case "${YT_WHISPER_TRANSLATE:-0}" in
     exit 2
     ;;
 esac
+
+# txt is always written (the run prints it); the other formats in a fixed
+# order, so the result lines do not depend on the order given.
+output_formats="${YT_WHISPER_OUTPUT_FORMATS:-txt,srt}"
+rest="$output_formats,"
+while [ -n "$rest" ]; do
+  f="${rest%%,*}"
+  rest="${rest#*,}"
+  case "$f" in
+    txt|srt|vtt|json|csv|lrc) ;;
+    *)
+      printf "YT_WHISPER_OUTPUT_FORMATS: unknown format '%s' (formats: txt, srt, vtt, json, csv, lrc)\n" "$f" >&2
+      exit 2
+      ;;
+  esac
+done
+extra_formats=""
+output_args="-otxt"
+for f in srt vtt json csv lrc; do
+  case ",$output_formats," in
+    *",$f,"*)
+      extra_formats="$extra_formats $f"
+      case "$f" in
+        json) output_args="$output_args -oj" ;;
+        *) output_args="$output_args -o$f" ;;
+      esac
+      ;;
+  esac
+done
 
 mkdir -p "$audio_dir" "$wav_dir" "$transcript_dir" "$log_dir" || exit 1
 
@@ -368,9 +400,9 @@ stem="${stem%.*}"
 wav="$wav_dir/$stem.wav"
 transcript_base="$transcript_dir/$stem"
 txt="$transcript_base.txt"
-srt="$transcript_base.srt"
 
-rm -f -- "$wav" "$txt" "$srt"
+rm -f -- "$wav" "$transcript_base".txt "$transcript_base".srt "$transcript_base".vtt \
+  "$transcript_base".json "$transcript_base".csv "$transcript_base".lrc
 
 if ! run_child "$ffmpeg_bin" -nostdin -hide_banner -loglevel error -y \
   -i "$downloaded_file" \
@@ -383,6 +415,7 @@ if ! run_child "$ffmpeg_bin" -nostdin -hide_banner -loglevel error -y \
   exit 1
 fi
 
+# shellcheck disable=SC2086 # output_args is a list of flags
 if ! run_child "$whisper_bin" \
   -m "$model_file" \
   -f "$wav" \
@@ -391,8 +424,7 @@ if ! run_child "$whisper_bin" \
   ${yt_whisper_no_gpu_arg:+$yt_whisper_no_gpu_arg} \
   ${translate_arg:+$translate_arg} \
   -mc "${YT_WHISPER_MAX_CONTEXT:-0}" \
-  -otxt \
-  -osrt \
+  $output_args \
   -of "$transcript_base" >>"$log_file" 2>&1; then
   printf 'whisper transcription failed\nlog: %s\n' "$log_file" >&2
   tail -80 "$log_file" >&2 2>/dev/null || true
@@ -418,5 +450,7 @@ else
 fi
 
 printf '\nREADY_TEXT_FILE\n%s\n' "$txt"
-printf '\nREADY_SRT_FILE\n%s\n' "$srt"
+for f in $extra_formats; do
+  printf '\nREADY_%s_FILE\n%s.%s\n' "$(printf '%s' "$f" | tr '[:lower:]' '[:upper:]')" "$transcript_base" "$f"
+done
 printf '\nREADY_LOG_FILE\n%s\n' "$log_file"

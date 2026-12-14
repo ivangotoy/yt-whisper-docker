@@ -150,6 +150,10 @@ while [ "$#" -gt 0 ]; do
     -dl) dl=1 ;;
     -otxt) exts="$exts txt" ;;
     -osrt) exts="$exts srt" ;;
+    -ovtt) exts="$exts vtt" ;;
+    -oj) exts="$exts json" ;;
+    -ocsv) exts="$exts csv" ;;
+    -olrc) exts="$exts lrc" ;;
   esac
   shift
 done
@@ -1115,6 +1119,113 @@ YT_WHISPER_TRANSLATE=yes run_entry "$URL"
 rc=$?
 if (( rc != 2 )); then bad "rc=$rc $(<$case_dir/stderr)"
 elif ! grep -qx 'YT_WHISPER_TRANSLATE must be 0 or 1: yes' "$case_dir/stderr"; then bad "$(<$case_dir/stderr)"
+elif [[ -s "$STUB_LOG" || -e "$case_dir/out/audio" ]]; then bad "work done"
+else ok; fi
+
+current="wrapper: YT_WHISPER_OUTPUT_FORMATS writes each format and prints its result line in a fixed order"
+new_case wrapper-formats
+YT_WHISPER_OUTPUT_FORMATS=lrc,vtt,json,txt,csv,srt run_wrapper cpu "$URL"
+rc=$?
+t="$case_dir/out/transcripts/Test_Title-abc123"
+want="
+READY_TEXT_FILE
+$t.txt
+READY_SRT_FILE
+$t.srt
+READY_VTT_FILE
+$t.vtt
+READY_JSON_FILE
+$t.json
+READY_CSV_FILE
+$t.csv
+READY_LRC_FILE
+$t.lrc
+READY_LOG_FILE
+$case_dir/out/logs/Test_Title-abc123.log"
+if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
+elif [[ "$(sed -n '/^$/,$p' "$case_dir/stdout")" != "$want" ]]; then bad "stdout: $(<$case_dir/stdout)"
+elif [[ "$(cd "$case_dir/out/transcripts" && print -l -- *(N))" != $'Test_Title-abc123.csv\nTest_Title-abc123.json\nTest_Title-abc123.lrc\nTest_Title-abc123.srt\nTest_Title-abc123.txt\nTest_Title-abc123.vtt' ]]; then bad "files: $(ls "$case_dir/out/transcripts")"
+else ok; fi
+
+current="wrapper: YT_WHISPER_OUTPUT_FORMATS=vtt writes txt and vtt only and removes older outputs of the video"
+new_case wrapper-formats-vtt
+mkdir -p "$case_dir/out/transcripts"
+for e in txt srt vtt json csv lrc; do print -r -- old >"$case_dir/out/transcripts/Test_Title-abc123.$e"; done
+YT_WHISPER_OUTPUT_FORMATS=vtt run_wrapper cpu "$URL"
+rc=$?
+t="$case_dir/out/transcripts/Test_Title-abc123"
+if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
+elif [[ "$(grep '^READY_' "$case_dir/stdout")" != $'READY_TEXT_FILE\nREADY_VTT_FILE\nREADY_LOG_FILE' ]]; then bad "stdout: $(<$case_dir/stdout)"
+elif [[ "$(cd "$case_dir/out/transcripts" && print -l -- *(N))" != $'Test_Title-abc123.txt\nTest_Title-abc123.vtt' ]]; then bad "files: $(ls "$case_dir/out/transcripts")"
+elif [[ "$(<$t.txt)" != text || -s "$t.vtt" ]]; then bad "old outputs kept"
+else ok; fi
+
+current="wrapper: an unknown or empty YT_WHISPER_OUTPUT_FORMATS entry exits 2 before any pull or yt-dlp call"
+new_case wrapper-formats-bad
+msg=""
+for v in txt,mp3 txt,,srt srt, 'txt, srt'; do
+  STUB_NO_IMAGE=1 YT_WHISPER_OUTPUT_FORMATS="$v" run_wrapper cpu "$URL"
+  rc=$?
+  (( rc == 2 )) && grep -q "^YT_WHISPER_OUTPUT_FORMATS: unknown format '" "$case_dir/stderr" || msg+="'$v': rc=$rc $(<$case_dir/stderr); "
+done
+if [[ -n "$msg" ]]; then bad "$msg"
+elif [[ -s "$STUB_LOG" || -e "$case_dir/out/audio" ]]; then bad "work done"
+else ok; fi
+
+current="entrypoint: YT_WHISPER_OUTPUT_FORMATS writes each format and prints its result line in a fixed order"
+new_case entry-formats
+: >"$case_dir/model.bin"
+YT_WHISPER_OUTPUT_FORMATS=lrc,vtt,json,txt,csv,srt run_entry "$URL"
+rc=$?
+t="$case_dir/out/transcripts/Test_Title-abc123"
+want="READY_TEXT_FILE
+$t.txt
+
+READY_SRT_FILE
+$t.srt
+
+READY_VTT_FILE
+$t.vtt
+
+READY_JSON_FILE
+$t.json
+
+READY_CSV_FILE
+$t.csv
+
+READY_LRC_FILE
+$t.lrc
+
+READY_LOG_FILE"
+if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
+elif [[ "$(sed -n '/^READY_TEXT_FILE$/,/^READY_LOG_FILE$/p' "$case_dir/stdout")" != "$want" ]]; then bad "stdout: $(<$case_dir/stdout)"
+elif [[ "$(cd "$case_dir/out/transcripts" && print -l -- *(N))" != $'Test_Title-abc123.csv\nTest_Title-abc123.json\nTest_Title-abc123.lrc\nTest_Title-abc123.srt\nTest_Title-abc123.txt\nTest_Title-abc123.vtt' ]]; then bad "files: $(ls "$case_dir/out/transcripts")"
+else ok; fi
+
+current="entrypoint: YT_WHISPER_OUTPUT_FORMATS=vtt writes txt and vtt only and removes older outputs of the video"
+new_case entry-formats-vtt
+: >"$case_dir/model.bin"
+mkdir -p "$case_dir/out/transcripts"
+for e in txt srt vtt json csv lrc; do print -r -- old >"$case_dir/out/transcripts/Test_Title-abc123.$e"; done
+YT_WHISPER_OUTPUT_FORMATS=vtt run_entry "$URL"
+rc=$?
+t="$case_dir/out/transcripts/Test_Title-abc123"
+if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
+elif [[ "$(grep '^READY_' "$case_dir/stdout")" != $'READY_TEXT_FILE\nREADY_VTT_FILE\nREADY_LOG_FILE' ]]; then bad "stdout: $(<$case_dir/stdout)"
+elif [[ "$(cd "$case_dir/out/transcripts" && print -l -- *(N))" != $'Test_Title-abc123.txt\nTest_Title-abc123.vtt' ]]; then bad "files: $(ls "$case_dir/out/transcripts")"
+elif [[ "$(<$t.txt)" != text || -s "$t.vtt" ]]; then bad "old outputs kept"
+else ok; fi
+
+current="entrypoint: an unknown or empty YT_WHISPER_OUTPUT_FORMATS entry exits 2 before any yt-dlp call"
+new_case entry-formats-bad
+: >"$case_dir/model.bin"
+msg=""
+for v in txt,mp3 txt,,srt srt, 'txt, srt' '*'; do
+  YT_WHISPER_OUTPUT_FORMATS="$v" run_entry "$URL"
+  rc=$?
+  (( rc == 2 )) && grep -q "^YT_WHISPER_OUTPUT_FORMATS: unknown format '" "$case_dir/stderr" || msg+="'$v': rc=$rc $(<$case_dir/stderr); "
+done
+if [[ -n "$msg" ]]; then bad "$msg"
 elif [[ -s "$STUB_LOG" || -e "$case_dir/out/audio" ]]; then bad "work done"
 else ok; fi
 
