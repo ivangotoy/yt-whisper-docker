@@ -20,7 +20,17 @@ die() { printf '%s\n' "$*" >&2; exit 1; }
 
 command -v gpg >/dev/null 2>&1 || die "gpg not found in PATH"
 work="$(mktemp -d)"
-trap 'rm -rf -- "$work"' EXIT
+# The temporary keyring and the gpg-agent gpg starts for it go away on any
+# exit, also on a signal; a signal ends the script with 128 + its number.
+cleanup() {
+  if [[ -d "$work/gnupg" ]]; then gpgconf --homedir "$work/gnupg" --kill all >/dev/null 2>&1 || true; fi
+  rm -rf -- "$work"
+}
+trap cleanup EXIT
+trap 'cleanup; exit 129' HUP
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 141' PIPE
+trap 'cleanup; exit 143' TERM
 
 ref="$(git ls-remote "$WHISPER_CPP_GIT" refs/heads/master | cut -f1)"
 [[ "$ref" =~ '^[0-9a-f]{40}$' ]] || die "whisper.cpp master commit not found: $ref"

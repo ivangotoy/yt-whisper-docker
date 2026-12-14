@@ -236,6 +236,11 @@ while (( $# )); do
 done
 print -r -- "$mode $home" >>"$STUB_GPG_LOG"
 [[ -n "$home" && -d "$home" ]] || exit 2
+if [[ $mode == verify && -n "${STUB_GPG_SLEEP:-}" ]]; then
+  print -r -- $$ >"$STUB_READY"
+  sleep "$STUB_GPG_SLEEP"
+  : >"$STUB_READY.done"
+fi
 case "$mode" in
   import) exit 0 ;;
   fpr)
@@ -253,6 +258,11 @@ case "$mode" in
     print -r -- "[GNUPG:] GOODSIG 0123456789ABCDEF made-up"
     print -r -- "[GNUPG:] VALIDSIG $(printf '0F%.0s' {1..20}) 2031-01-02 1924991045 0 4 0 1 10 00 ${STUB_GPG_SIGNER-$pin}" ;;
 esac
+EOF
+# gpgconf: logs the call, for the gpg-agent of the temporary keyring.
+cat >"$stubs/pins/gpgconf" <<'EOF'
+#!/usr/bin/env zsh
+print -r -- "gpgconf $*" >>"$STUB_GPG_LOG.gpgconf"
 EOF
 cat >"$stubs/pins/docker" <<'EOF'
 #!/usr/bin/env zsh
@@ -284,7 +294,7 @@ new_case() {
   : >"$STUB_LOG"; : >"$STUB_DOCKER_LOG"; : >"$STUB_WHISPER_LOG"
   rm -f -- "$STUB_READY" "$STUB_READY.done" "$STUB_READY.killed"
   export STUB_GPG_LOG="$case_dir/gpg.calls"
-  unset STUB_PROBE_SLEEP STUB_DOCKER_SLEEP STUB_WHISPER_LOG_TEXT STUB_NO_IMAGE STUB_LANG STUB_PROBE_FAIL STUB_DOWNLOAD_FAIL STUB_DOWNLOAD_SLEEP STUB_WHISPER_SLEEP STUB_DETECT_LANG STUB_DETECT_SLEEP STUB_NO_TRANSCRIPT STUB_FFMPEG_STDERR \
+  unset STUB_PROBE_SLEEP STUB_DOCKER_SLEEP STUB_WHISPER_LOG_TEXT STUB_NO_IMAGE STUB_LANG STUB_PROBE_FAIL STUB_DOWNLOAD_FAIL STUB_DOWNLOAD_SLEEP STUB_WHISPER_SLEEP STUB_DETECT_LANG STUB_DETECT_SLEEP STUB_NO_TRANSCRIPT STUB_FFMPEG_STDERR STUB_GPG_SLEEP \
     YT_WHISPER_LANG YT_WHISPER_COOKIES YT_WHISPER_COOKIES_FROM_BROWSER YT_WHISPER_KEEP_TEMP
   export PATH="$stubs:$ORIG_PATH"
 }
@@ -708,6 +718,27 @@ for v in STUB_PIN_NO_SIG=1 STUB_GPG_BAD_SIG=1 STUB_GPG_FPRS="$other" STUB_GPG_FP
   rc=$?
   (( rc == 1 )) || msg+="$v: rc=$rc; "
   cmp -s "$tree/Dockerfile" "$ROOT_DIR/Dockerfile" && cmp -s "$tree/Dockerfile.nvidia" "$ROOT_DIR/Dockerfile.nvidia" && cmp -s "$tree/README.md" "$ROOT_DIR/README.md" || msg+="$v: files changed; "
+done
+if [[ -n "$msg" ]]; then bad "$msg"; else ok; fi
+
+current="update-pins: SIGHUP, SIGINT, SIGPIPE or SIGTERM removes the temporary keyring and stops its agent"
+new_case pins-signal
+msg=""
+for sig code in HUP 129 INT 130 PIPE 141 TERM 143; do
+  pin_tree "tree-$sig"
+  : >"$STUB_GPG_LOG"; : >"$STUB_GPG_LOG.gpgconf"
+  rm -f -- "$STUB_READY" "$STUB_READY.done"
+  mkdir -p "$case_dir/tmp-$sig"
+  TMPDIR="$case_dir/tmp-$sig" STUB_GPG_SLEEP=2 PATH="$stubs/pins:$PATH" setsid "$tree/scripts/update-pins.sh" >"$case_dir/stdout" 2>"$case_dir/stderr" &
+  pid=$!
+  if ! wait_ready; then msg+="$sig: gpg never started; "; kill -TERM -- -$pid 2>/dev/null; wait $pid; continue; fi
+  kill -$sig -- -$pid
+  wait $pid
+  rc=$?
+  (( rc == code )) || msg+="$sig: rc=$rc; "
+  [[ -z "$(print -rl -- "$case_dir/tmp-$sig"/*(ND))" ]] || msg+="$sig: left $(print -rl -- "$case_dir/tmp-$sig"/*(ND)); "
+  grep -q "^gpgconf --homedir $case_dir/tmp-$sig/.*/gnupg --kill all\$" "$STUB_GPG_LOG.gpgconf" || msg+="$sig: agent not stopped: $(<$STUB_GPG_LOG.gpgconf); "
+  cmp -s "$tree/Dockerfile" "$ROOT_DIR/Dockerfile" || msg+="$sig: Dockerfile changed; "
 done
 if [[ -n "$msg" ]]; then bad "$msg"; else ok; fi
 
