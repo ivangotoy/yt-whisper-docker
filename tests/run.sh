@@ -1229,6 +1229,33 @@ if [[ -n "$msg" ]]; then bad "$msg"
 elif [[ -s "$STUB_LOG" || -e "$case_dir/out/audio" ]]; then bad "work done"
 else ok; fi
 
+# lang_code SCRIPT NORM: the language list, normaliser NORM and
+# whisper_lang_ok of SCRIPT, cut out of it, plus a loop that prints
+# "input|normalised|supported" for each argument.
+lang_code() {
+  sed -n "/^$2() {\$/,/^}\$/p; /^whisper_langs=\"/,/\"\$/p; /^whisper_lang_ok() {\$/,/^}\$/p" "$1"
+  print -r -- 'for i in "$@"; do n="$('"$2"' "$i")"; if whisper_lang_ok "$n"; then s=1; else s=0; fi; printf "%s|%s|%s\n" "$i" "$n" "$s"; done'
+}
+# lang_inputs SCRIPT NORM: every code in the list and every case pattern of NORM.
+lang_inputs() {
+  sed -n '/^whisper_langs="/,/"$/p' "$1" | tr -d '"' | sed 's/^whisper_langs=//' | tr -s ' ' '\n'
+  sed -n "/^$2() {\$/,/^}\$/s/^ *\\([^ ()]*\\)).*/\\1/p" "$1" | tr '|' '\n' | grep -vx -e '\*' -e '""'
+}
+
+current="wrapper and entrypoint: the same language list and normalisation"
+new_case lang-drift
+inputs=(${(f)"$( { lang_inputs "$ROOT_DIR/yt-whisper-docker" norm_lang; lang_inputs "$ROOT_DIR/yt-whisper" normalize_lang; } | grep . | sort -u)"})
+inputs+=("" NA EN en-US en_GB pt-BR zh-Hans Fil IW 123 zxx)
+lang_code "$ROOT_DIR/yt-whisper-docker" norm_lang >"$case_dir/lang.zsh"
+lang_code "$ROOT_DIR/yt-whisper" normalize_lang >"$case_dir/lang.sh"
+zout="$(zsh "$case_dir/lang.zsh" "${inputs[@]}")"
+sout="$("$TEST_SH" "$case_dir/lang.sh" "${inputs[@]}")"
+if (( ${#inputs} < 110 )); then bad "only ${#inputs} inputs extracted"
+elif [[ "$(print -r -- "$zout" | wc -l)" != ${#inputs} ]]; then bad "wrapper code did not run: $zout"
+elif [[ "$zout" != "$sout" ]]; then bad "$(diff <(print -r -- "$zout") <(print -r -- "$sout"))"
+elif [[ "$(print -r -- "$zout" | grep -c '|1$')" -lt 99 ]]; then bad "allow-list check broken: $zout"
+else ok; fi
+
 current="images: both Dockerfiles run as nobody with a writable yt-dlp cache"
 msg=""
 for f in Dockerfile Dockerfile.nvidia; do
