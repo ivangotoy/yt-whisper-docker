@@ -20,7 +20,9 @@ die() { printf '%s\n' "$*" >&2; exit 1; }
 
 command -v gpg >/dev/null 2>&1 || die "gpg not found in PATH"
 work="$(mktemp -d)"
-trap 'rm -rf -- "$work"' EXIT
+# gpg starts a gpg-agent for the temporary keyring, which would outlive the
+# script; stop it before the keyring is removed.
+trap '[[ -d "$work/gnupg" ]] && gpgconf --homedir "$work/gnupg" --kill all >/dev/null 2>&1; rm -rf -- "$work"' EXIT
 
 ref="$(git ls-remote "$WHISPER_CPP_GIT" refs/heads/master | cut -f1)"
 [[ "$ref" =~ '^[0-9a-f]{40}$' ]] || die "whisper.cpp master commit not found: $ref"
