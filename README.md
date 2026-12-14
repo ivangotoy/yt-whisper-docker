@@ -185,4 +185,4 @@ It writes to `/out` (`YT_WHISPER_OUTPUT_DIR`) and reads `YT_WHISPER_LANG`, `YT_W
 
     ./tests/run.sh
 
-The tests run offline: `yt-dlp`, `docker`, `ffmpeg` and `whisper-cli` are replaced by stubs, so no network, image or GPU is needed. They need `zsh`, `sh` and `setsid`. `scripts/update-pins.sh` is tested with stubbed `curl`, `gpg`, `git` and `docker` on a copy of the files it rewrites.
+The tests run offline: `yt-dlp`, `docker`, `ffmpeg` and `whisper-cli` are replaced by stubs, so no network, image or GPU is needed. They need `zsh`, `sh` and `setsid`. `scripts/update-pins.sh` is tested with stubbed `curl`, `gpg`, `gpgconf`, `git` and `docker` on a copy of the files it rewrites.
