@@ -106,7 +106,7 @@ Environment:
   YT_WHISPER_KEEP_TEMP             1: keep the downloaded audio and WAV
 
 Exit status: 0 done, 1 error, 2 usage error or unsupported value,
-129/130/143 after SIGHUP/SIGINT/SIGTERM.
+129/130/141/143 after SIGHUP/SIGINT/SIGPIPE/SIGTERM.
 EOF
 }
 
@@ -159,6 +159,9 @@ on_signal() {
 }
 trap 'on_signal 129' HUP
 trap 'on_signal 130' INT
+# A closed stdout ends sh with SIGPIPE at its next write, without the EXIT
+# trap that removes the cookie copy.
+trap 'on_signal 141' PIPE
 trap 'on_signal 143' TERM
 
 if [ -z "$yt_dlp_bin" ]; then

@@ -80,7 +80,7 @@ Environment:
   YT_WHISPER_REQUIRE_GPU           0: accept an nvidia run without CUDA (default 1)
 
 Exit status: 0 done, 1 error, 2 usage error or unsupported value,
-129/130/143 after SIGHUP/SIGINT/SIGTERM.
+129/130/141/143 after SIGHUP/SIGINT/SIGPIPE/SIGTERM.
 EOF
 }
 
@@ -159,6 +159,9 @@ run_child() {
 trap on_exit EXIT
 trap 'on_signal 129' HUP
 trap 'on_signal 130' INT
+# A closed stdout (for example a reader that quit) ends the wrapper with
+# SIGPIPE at its next result line; zsh then skips on_exit.
+trap 'on_signal 141' PIPE
 trap 'on_signal 143' TERM
 
 case "$backend" in

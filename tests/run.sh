@@ -1405,6 +1405,25 @@ elif ! grep -qx '\[opus @ 0x0\] Error parsing Opus packet header.' "$log"; then 
 elif ! grep -qx 'whisper_backend_init_gpu: using Vulkan0 backend' "$log"; then bad "whisper output lost: $(<$log)"
 else ok; fi
 
+current="wrapper and entrypoint: SIGPIPE on stdout removes the cookie copy and exits 141"
+new_case sigpipe
+: >"$case_dir/model.bin"
+print -r -- "# Netscape HTTP Cookie File" >"$case_dir/cookies.txt"
+mkdir -p "$case_dir/tmp"
+# stdout is a pipe whose reader has quit: the first result line raises SIGPIPE.
+(
+  coproc true
+  wait $!
+  YT_WHISPER_COOKIES="$case_dir/cookies.txt" YT_WHISPER_OUTPUT_DIR="$case_dir/out" "$ROOT_DIR/yt-whisper-docker" cpu "$URL" >&p 2>"$case_dir/stderr"
+  print -r -- $? >"$case_dir/rc-wrapper"
+  TMPDIR="$case_dir/tmp" YT_WHISPER_COOKIES="$case_dir/cookies.txt" YT_WHISPER_OUTPUT_DIR="$case_dir/out-entry" YT_WHISPER_MODEL_FILE="$case_dir/model.bin" "$TEST_SH" "$ROOT_DIR/yt-whisper" "$URL" >&p 2>>"$case_dir/stderr"
+  print -r -- $? >"$case_dir/rc-entry"
+)
+left=("$case_dir"/out/.yt-whisper-*(DN) "$case_dir"/tmp/*(DN))
+if [[ "$(<$case_dir/rc-wrapper)" != 141 || "$(<$case_dir/rc-entry)" != 141 ]]; then bad "rc wrapper=$(<$case_dir/rc-wrapper) entrypoint=$(<$case_dir/rc-entry) $(<$case_dir/stderr)"
+elif (( ${#left} )); then bad "left: ${left[*]}"
+else ok; fi
+
 current="images: both Dockerfiles run as nobody with a writable yt-dlp cache"
 msg=""
 for f in Dockerfile Dockerfile.nvidia; do
