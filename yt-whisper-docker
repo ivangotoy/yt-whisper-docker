@@ -341,8 +341,10 @@ printf 'COOKIE_SOURCE=%s\nAUTO_LANGUAGE_RAW=%s\nAUTO_LANGUAGE=%s\nLANGUAGE_SOURC
 # yt-dlp keeps .part and fragment files in a per-run temp dir and moves only
 # the finished file to audio/; the temp dir is removed afterwards, also on
 # failure or interrupt (-P is ignored for an absolute -o, so -o is relative).
+# The file stays in the format YouTube serves: the container's ffmpeg decodes
+# it, so host ffmpeg does not re-encode a whole download.
 dl_tmp="$(mktemp -d "$out_dir/audio/.yt-whisper-tmp.XXXXXX")" || exit 1
-run_child "$dl_tmp/.filepath" yt-dlp "${yt_args[@]}" --quiet --no-warnings --no-playlist -f "$fmt" -x --audio-format m4a --audio-quality 0 --restrict-filenames --no-simulate --print after_move:filepath -P "home:$out_dir/audio" -P "temp:$dl_tmp" -o '%(title).180B-%(id)s.%(ext)s' -- "$url"
+run_child "$dl_tmp/.filepath" yt-dlp "${yt_args[@]}" --quiet --no-warnings --no-playlist -f "$fmt" --restrict-filenames --no-simulate --print after_move:filepath -P "home:$out_dir/audio" -P "temp:$dl_tmp" -o '%(title).180B-%(id)s.%(ext)s' -- "$url"
 downloaded="$(tail -1 "$dl_tmp/.filepath")"
 rm -rf -- "$dl_tmp"
 dl_tmp=""

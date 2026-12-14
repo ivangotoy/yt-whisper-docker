@@ -16,6 +16,10 @@ releases: every change lands on `main` and is listed under Unreleased.
 - A test that runs the language list and normalisation of the wrapper (zsh) and of the image entrypoint (sh) on every code and alias either knows and fails when they differ.
 - README troubleshooting section: YouTube bot check and cookies, missing image, GPU backend checks, language guard, rejected values, output directory permissions.
 
+### Changed
+
+- The wrapper no longer asks host `yt-dlp` to extract the audio as m4a (`-x --audio-format m4a --audio-quality 0`): the download keeps the format YouTube serves (for example `.webm`), the container's `ffmpeg` decodes it, and `YT_WHISPER_KEEP_TEMP=1` keeps that file. Host `ffmpeg` is still used for the 30 s language detection clip. The image entrypoint is unchanged.
+
 ### Security
 
 - `scripts/update-pins.sh` verifies the yt-dlp `SHA2-256SUMS.sig` with `gpg` against the release key pinned by its primary key fingerprint, in a temporary keyring, before it takes the yt-dlp sha256 from that file; any failed step writes no file. The script now needs `gpg`.

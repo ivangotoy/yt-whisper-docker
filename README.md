@@ -24,7 +24,7 @@ Optional registry builds are supported with:
 - Linux or WSL2
 - Docker with Buildx
 - `yt-dlp` installed on the host
-- `ffmpeg` installed on the host: the wrapper's `yt-dlp` extracts the audio as m4a, and without `ffmpeg` it fails after the download
+- `ffmpeg` installed on the host: the wrapper's `yt-dlp` uses it to cut the 30 s clip for whisper's language detection and for its own fixups of some downloads. The full download is decoded by the `ffmpeg` in the image
 - For AMD / Vulkan: `/dev/dri` (the wrapper adds the owning group of each `/dev/dri` node to the container, because `--user` drops supplementary groups)
 - For NVIDIA / CUDA: NVIDIA driver and NVIDIA Container Toolkit
 
@@ -146,7 +146,7 @@ Generated paths:
     transcripts/
     logs/
 
-By default, downloaded audio and temporary WAV are deleted after successful transcription. Use `YT_WHISPER_KEEP_TEMP=1` to keep them.
+By default, downloaded audio and temporary WAV are deleted after successful transcription. Use `YT_WHISPER_KEEP_TEMP=1` to keep them. The wrapper keeps the download in the format YouTube serves for `YT_WHISPER_YTDLP_FORMAT` (often `.webm` or `.m4a`, a video file when only `best` matches); the container's `ffmpeg` decodes it to the WAV.
 
 During the download `yt-dlp` keeps `.part` and fragment files in a per-run `audio/.yt-whisper-tmp.*` directory and moves only the finished file into `audio/`. The 30 s clip and WAV of a whisper language detection live in such a directory too. That directory is removed when the download or detection ends, fails or is interrupted.
 

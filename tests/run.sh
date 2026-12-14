@@ -24,16 +24,19 @@ failed=()
 # --- stubs -------------------------------------------------------------------
 
 # yt-dlp: logs every call (one NUL-separated record per call), answers the
-# language probe with $STUB_LANG and "downloads" a file. Download location
+# language probe with $STUB_LANG and "downloads" a file: .$STUB_EXT (default
+# m4a), or the -x --audio-format format. Download location
 # follows yt-dlp rules: intermediate files go to -P temp:DIR (else the final
 # dir), the final file to -P home:DIR joined with a relative -o, or the
 # directory of an absolute -o.
 cat >"$stubs/yt-dlp" <<'EOF'
 #!/usr/bin/env zsh
 { print -rn -- "CALL"; for a in "$@"; do print -rn -- $'\0'"$a"; done; print; } >>"$STUB_LOG"
-home="" temp="" tmpl="" probe=0 jar=""
+home="" temp="" tmpl="" probe=0 jar="" ext="${STUB_EXT:-m4a}" x=0
 while (( $# )); do
   case "$1" in
+    -x) x=1 ;;
+    --audio-format) (( x )) && ext="$2"; shift ;;
     -P) case "$2" in home:*) home="${2#home:}" ;; temp:*) temp="${2#temp:}" ;; esac; shift ;;
     -o) tmpl="$2"; shift ;;
     --skip-download) probe=1 ;;
@@ -56,7 +59,7 @@ if (( probe )); then
 fi
 [[ -n "${STUB_DOWNLOAD_FAIL:-}" ]] && exit 1
 print -r -- "NICE $(nice)" >>"$STUB_LOG.nice"
-name="Test_Title-abc123.m4a"
+name="Test_Title-abc123.$ext"
 if [[ "$tmpl" == /* ]]; then final_dir="${tmpl:h}"; else final_dir="${home:-$PWD}"; fi
 part_dir="${temp:-$final_dir}"
 mkdir -p "$part_dir" "$final_dir"
@@ -104,6 +107,7 @@ done
 script="${3-}"
 {
   (( ${+env[WHISPER_LANG]} )) && print -r -- "WHISPER_LANG=${env[WHISPER_LANG]}"
+  (( ${+env[REL]} )) && print -r -- "REL=${env[REL]}"
   cookies=("$src"/.yt-whisper-cookies.*(N))
   print -r -- "COOKIE_FILES=${#cookies}"
 } >>"$STUB_DOCKER_LOG"
@@ -134,7 +138,10 @@ EOF
 # ffmpeg and whisper-cli for the image entrypoint.
 cat >"$stubs/ffmpeg" <<'EOF'
 #!/usr/bin/env sh
-for a; do last="$a"; done
+in=""
+prev=""
+for a; do [ "$prev" = -i ] && in="$a"; prev="$a"; last="$a"; done
+[ -f "$in" ] || { echo "ffmpeg stub: no input $in" >&2; exit 1; }
 printf 'wav\n' >"$last"
 EOF
 # whisper-cli writes the output files its -o* flags ask for; every call's
@@ -1336,6 +1343,19 @@ if (( ${#inputs} < 110 )); then bad "only ${#inputs} inputs extracted"
 elif [[ "$(print -r -- "$zout" | wc -l)" != ${#inputs} ]]; then bad "wrapper code did not run: $zout"
 elif [[ "$zout" != "$sout" ]]; then bad "$(diff <(print -r -- "$zout") <(print -r -- "$sout"))"
 elif [[ "$(print -r -- "$zout" | grep -c '|1$')" -lt 99 ]]; then bad "allow-list check broken: $zout"
+else ok; fi
+
+current="wrapper: the download keeps the format YouTube serves and the container decodes it"
+new_case wrapper-webm
+STUB_EXT=webm YT_WHISPER_KEEP_TEMP=1 run_wrapper cpu "$URL"
+rc=$?
+dl="$(grep -a 'after_move' "$STUB_LOG" | grep -av -- '--download-sections' | tr '\0' ' ')"
+o="$case_dir/out"
+if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
+elif [[ " $dl " == *" -x "* || " $dl " == *" --audio-format "* || " $dl " == *" --audio-quality "* ]]; then bad "host extraction asked for: $dl"
+elif ! grep -qx 'REL=audio/Test_Title-abc123.webm' "$STUB_DOCKER_LOG"; then bad "$(<$STUB_DOCKER_LOG)"
+elif [[ "$(cd "$o" && find audio wav transcripts -type f | sort)" != $'audio/Test_Title-abc123.webm\ntranscripts/Test_Title-abc123.srt\ntranscripts/Test_Title-abc123.txt\nwav/Test_Title-abc123.wav' ]]; then bad "files: $(cd "$o" && find audio wav transcripts -type f)"
+elif ! grep -qx "$o/transcripts/Test_Title-abc123.txt" "$case_dir/stdout"; then bad "$(<$case_dir/stdout)"
 else ok; fi
 
 current="images: both Dockerfiles run as nobody with a writable yt-dlp cache"
