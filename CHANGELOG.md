@@ -9,3 +9,4 @@ releases: every change lands on `main` and is listed under Unreleased.
 ### Added
 
 - CHANGELOG.md.
+- Tests for the usage errors, missing tools, cookie options, YT_WHISPER_KEEP_TEMP, the whisper-cli pass-through variables, YT_WHISPER_REQUIRE_GPU=0, the AMD log check, a missing transcript, probe-only with a metadata language and the exact result lines; the docker stub now runs the wrapper's container scripts with only the -e variables.

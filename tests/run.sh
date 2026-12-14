@@ -72,7 +72,9 @@ print -r -- "$final_dir/$name"
 EOF
 
 # docker: "run" emulates the container: it reads -v SRC:/out and the -e
-# variables, writes the transcript and log, and records what it saw.
+# variables, records what it saw, then runs the container script (the
+# wrapper's sh -c text) with $STUB_SH, /out mapped to SRC and the ffmpeg and
+# whisper-cli stubs on PATH.
 cat >"$stubs/docker" <<'EOF'
 #!/usr/bin/env zsh
 case "$1" in
@@ -99,6 +101,7 @@ while (( $# )); do
   esac
   shift
 done
+script="${3-}"
 {
   (( ${+env[WHISPER_LANG]} )) && print -r -- "WHISPER_LANG=${env[WHISPER_LANG]}"
   cookies=("$src"/.yt-whisper-cookies.*(N))
@@ -112,22 +115,20 @@ if [[ -n "${env[CLIP]:-}" ]]; then
     for i in {1..100}; do [[ -e "$STUB_READY.killed" ]] && exit 137; sleep 0.1; done
     : >"$STUB_READY.done"
   fi
-  print -r -- "whisper_full_with_state: auto-detected language: ${STUB_DETECT_LANG-en} (p = 0.9)"
-  exit 0
-fi
-stem="${env[STEM]}"
-mkdir -p "$src/transcripts" "$src/logs" "$src/wav"
-if [[ -n "${STUB_DOCKER_SLEEP:-}" ]]; then
+elif [[ -n "${STUB_DOCKER_SLEEP:-}" ]]; then
   # A container that runs until docker kill.
-  print -r -- "wav" >"$src/wav/$stem.wav"
+  mkdir -p "$src/wav"
+  print -r -- "wav" >"$src/wav/${env[STEM]}.wav"
   print -r -- $$ >"$STUB_READY"
   for i in {1..100}; do [[ -e "$STUB_READY.killed" ]] && exit 137; sleep 0.1; done
   : >"$STUB_READY.done"
   exit 0
 fi
-print -r -- "hello" >"$src/transcripts/$stem.txt"
-: >"$src/transcripts/$stem.srt"
-print -r -- "${STUB_WHISPER_LOG_TEXT:-whisper_backend_init_gpu: using Vulkan0 backend}" >"$src/logs/$stem.log"
+# Like a container: only the -e variables, plus PATH and the stub settings.
+cenv=(PATH="$PATH" STUB_OUT="$src")
+for k in ${(k)parameters[(I)STUB_*]}; do cenv+=("$k=${(P)k}"); done
+for k in ${(k)env}; do cenv+=("$k=${env[$k]}"); done
+exec env -i "${cenv[@]}" "${STUB_SH:-sh}" -c "${script//\"\/out\//\"\$STUB_OUT/}"
 EOF
 
 # ffmpeg and whisper-cli for the image entrypoint.
@@ -136,14 +137,19 @@ cat >"$stubs/ffmpeg" <<'EOF'
 for a; do last="$a"; done
 printf 'wav\n' >"$last"
 EOF
+# whisper-cli writes the output files its -o* flags ask for; every call's
+# arguments go to $STUB_WHISPER_LOG.args.
 cat >"$stubs/whisper-cli" <<'EOF'
 #!/usr/bin/env sh
-lang="" of="" dl=0
+printf '%s\n' "$*" >>"$STUB_WHISPER_LOG.args"
+lang="" of="" dl=0 exts=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -l) lang="$2"; shift ;;
     -of) of="$2"; shift ;;
     -dl) dl=1 ;;
+    -otxt) exts="$exts txt" ;;
+    -osrt) exts="$exts srt" ;;
   esac
   shift
 done
@@ -163,8 +169,15 @@ if [ -n "${STUB_WHISPER_SLEEP:-}" ]; then
   sleep "$STUB_WHISPER_SLEEP"
   : >"$STUB_READY.done"
 fi
-printf 'text\n' >"$of.txt"
-: >"$of.srt"
+printf '%s\n' "${STUB_WHISPER_LOG_TEXT:-whisper_backend_init_gpu: using Vulkan0 backend}"
+# whisper-cli exits 0 without a transcript for a language it does not know.
+[ -z "${STUB_NO_TRANSCRIPT:-}" ] || exit 0
+for e in $exts; do
+  case "$e" in
+    txt) printf 'text\n' >"$of.txt" ;;
+    *) : >"$of.$e" ;;
+  esac
+done
 EOF
 # curl and git for scripts/update-pins.sh: the latest yt-dlp nightly, its
 # SHA2-256SUMS and the whisper.cpp master commit, all made up.
@@ -207,7 +220,7 @@ new_case() {
   export STUB_WHISPER_LOG="$case_dir/whisper.calls" STUB_READY="$case_dir/ready"
   : >"$STUB_LOG"; : >"$STUB_DOCKER_LOG"; : >"$STUB_WHISPER_LOG"
   rm -f -- "$STUB_READY" "$STUB_READY.done" "$STUB_READY.killed"
-  unset STUB_PROBE_SLEEP STUB_DOCKER_SLEEP STUB_WHISPER_LOG_TEXT STUB_NO_IMAGE STUB_LANG STUB_PROBE_FAIL STUB_DOWNLOAD_FAIL STUB_DOWNLOAD_SLEEP STUB_WHISPER_SLEEP STUB_DETECT_LANG STUB_DETECT_SLEEP \
+  unset STUB_PROBE_SLEEP STUB_DOCKER_SLEEP STUB_WHISPER_LOG_TEXT STUB_NO_IMAGE STUB_LANG STUB_PROBE_FAIL STUB_DOWNLOAD_FAIL STUB_DOWNLOAD_SLEEP STUB_WHISPER_SLEEP STUB_DETECT_LANG STUB_DETECT_SLEEP STUB_NO_TRANSCRIPT \
     YT_WHISPER_LANG YT_WHISPER_COOKIES YT_WHISPER_COOKIES_FROM_BROWSER YT_WHISPER_KEEP_TEMP
   export PATH="$stubs:$ORIG_PATH"
 }
@@ -230,6 +243,8 @@ wait_ready() {
 }
 
 ORIG_PATH="$PATH"
+# The docker stub runs the wrapper's container scripts with the same sh.
+export STUB_SH="$TEST_SH"
 URL='https://www.youtube.com/watch?v=abc123'
 
 # --- tests -------------------------------------------------------------------
@@ -783,6 +798,236 @@ else
   elif ! stub_stopped; then bad "yt-dlp ran on after the signal"
   else ok; fi
 fi
+
+current="wrapper: default run prints exactly the result lines and writes txt and srt"
+new_case wrapper-ready
+run_wrapper cpu "$URL"
+rc=$?
+o="$case_dir/out"
+want="COOKIE_SOURCE=none
+AUTO_LANGUAGE_RAW=en
+AUTO_LANGUAGE=en
+LANGUAGE_SOURCE=metadata
+
+READY_TEXT_FILE
+$o/transcripts/Test_Title-abc123.txt
+READY_SRT_FILE
+$o/transcripts/Test_Title-abc123.srt
+READY_LOG_FILE
+$o/logs/Test_Title-abc123.log"
+if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
+elif [[ "$(<$case_dir/stdout)" != "$want" ]]; then bad "stdout: $(<$case_dir/stdout)"
+elif [[ ! -f "$o/transcripts/Test_Title-abc123.txt" || ! -f "$o/transcripts/Test_Title-abc123.srt" ]]; then bad "transcripts: $(ls "$o/transcripts")"
+else ok; fi
+
+current="wrapper: usage errors exit 2 before any work"
+new_case wrapper-usage
+msg=""
+for args in "" "cpu" "cpu $URL extra" "gpu $URL"; do
+  run_wrapper ${=args}
+  rc=$?
+  (( rc == 2 )) && grep -q '^usage: ' "$case_dir/stderr" || msg+="'$args': rc=$rc; "
+done
+if [[ -n "$msg" ]]; then bad "$msg"
+elif [[ -s "$STUB_LOG" || -e "$case_dir/out/audio" ]]; then bad "work done before the check"
+else ok; fi
+
+current="wrapper: docker or yt-dlp missing from PATH fails before any work"
+new_case wrapper-no-tools
+msg=""
+for have miss in yt-dlp docker docker yt-dlp; do
+  bin="$case_dir/bin-$miss"
+  mkdir -p "$bin"
+  for t in zsh realpath id tr sed; do ln -s "$(command -v $t)" "$bin/$t"; done
+  ln -s "$stubs/$have" "$bin/$have"
+  PATH="$bin" run_wrapper cpu "$URL"
+  rc=$?
+  (( rc == 1 )) && grep -qx "$miss not found in PATH" "$case_dir/stderr" || msg+="no $miss: rc=$rc $(<$case_dir/stderr); "
+done
+if [[ -n "$msg" ]]; then bad "$msg"
+elif [[ -s "$STUB_LOG" || -e "$case_dir/out/audio" ]]; then bad "work done before the check"
+else ok; fi
+
+current="wrapper: YT_WHISPER_KEEP_TEMP=1 keeps the audio and WAV, the default removes them"
+new_case wrapper-keep-temp
+run_wrapper cpu "$URL"
+rc=$?
+left="$(cd "$case_dir/out" && find audio wav -type f | sort)"
+YT_WHISPER_KEEP_TEMP=1 run_wrapper cpu "$URL"
+rc2=$?
+kept="$(cd "$case_dir/out" && find audio wav -type f | sort)"
+if (( rc != 0 || rc2 != 0 )); then bad "rc=$rc rc2=$rc2 $(<$case_dir/stderr)"
+elif [[ -n "$left" ]]; then bad "default left: $left"
+elif [[ "$kept" != $'audio/Test_Title-abc123.m4a\nwav/Test_Title-abc123.wav' ]]; then bad "kept: $kept"
+else ok; fi
+
+current="wrapper: YT_WHISPER_COOKIES_FROM_BROWSER is used for every yt-dlp call, no profile lookup"
+new_case wrapper-env-browser
+mkdir -p "$HOME/.mozilla/firefox/abc.default"; : >"$HOME/.mozilla/firefox/abc.default/cookies.sqlite"
+YT_WHISPER_COOKIES_FROM_BROWSER=chrome run_wrapper cpu "$URL"
+rc=$?
+calls="$(grep -ac '^CALL' "$STUB_LOG")"
+with="$(tr '\0' ' ' <"$STUB_LOG" | grep -c -- ' --cookies-from-browser chrome ')"
+if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
+elif ! grep -qx 'COOKIE_SOURCE=env:browser:chrome' "$case_dir/stdout"; then bad "$(<$case_dir/stdout)"
+elif (( calls != 2 || with != 2 )); then bad "calls=$calls with chrome=$with: $(tr '\0' ' ' <"$STUB_LOG")"
+elif grep -aq firefox "$STUB_LOG"; then bad "profile lookup ran"
+else ok; fi
+
+current="wrapper: YT_WHISPER_THREADS, MAX_CONTEXT and MODEL_FILE reach whisper-cli"
+new_case wrapper-pass-through
+YT_WHISPER_THREADS=3 YT_WHISPER_MAX_CONTEXT=64 YT_WHISPER_MODEL_FILE=/models/x/m.bin run_wrapper cpu "$URL"
+rc=$?
+args="$(grep -v -- ' -dl' "$STUB_WHISPER_LOG.args")"
+if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
+elif [[ " $args " != *" -m /models/x/m.bin "*" -t 3 -ng -mc 64 "* ]]; then bad "args: $args"
+else ok; fi
+
+current="wrapper: nvidia run on the CPU passes with YT_WHISPER_REQUIRE_GPU=0"
+new_case wrapper-require-gpu-0
+YT_WHISPER_REQUIRE_GPU=0 STUB_WHISPER_LOG_TEXT=$'ggml_cuda_init: failed to initialize CUDA: no CUDA-capable device is detected\nwhisper_backend_init_gpu: no GPU found' run_wrapper nvidia "$URL"
+rc=$?
+if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
+elif ! grep -qx 'READY_TEXT_FILE' "$case_dir/stdout"; then bad "$(<$case_dir/stdout)"
+else ok; fi
+
+current="wrapper: amd run whose log shows no Vulkan device is an error"
+new_case wrapper-amd-no-vulkan
+mkdir -p "$case_dir/dri"; : >"$case_dir/dri/renderD128"
+STUB_WHISPER_LOG_TEXT='whisper_backend_init_gpu: no GPU found' YT_WHISPER_TEST_DRI="$case_dir/dri" run_wrapper amd "$URL"
+rc=$?
+if (( rc != 1 )); then bad "rc=$rc"
+elif ! grep -q 'AMD/Vulkan backend was not verified' "$case_dir/stderr"; then bad "$(<$case_dir/stderr)"
+elif grep -q READY "$case_dir/stdout"; then bad "$(<$case_dir/stdout)"
+else ok; fi
+
+current="wrapper: whisper that writes no transcript is an error"
+new_case wrapper-no-transcript
+STUB_NO_TRANSCRIPT=1 run_wrapper cpu "$URL"
+rc=$?
+if (( rc != 1 )); then bad "rc=$rc"
+elif ! grep -q '^transcript not found: ' "$case_dir/stderr"; then bad "$(<$case_dir/stderr)"
+else ok; fi
+
+current="wrapper: missing cookie file fails before any yt-dlp call"
+new_case wrapper-cookie-missing
+YT_WHISPER_COOKIES="$case_dir/nope.txt" run_wrapper cpu "$URL"
+rc=$?
+if (( rc != 1 )); then bad "rc=$rc"
+elif ! grep -qx "cookie file not found: $case_dir/nope.txt" "$case_dir/stderr"; then bad "$(<$case_dir/stderr)"
+elif [[ -s "$STUB_LOG" ]]; then bad "yt-dlp ran"
+else ok; fi
+
+current="entrypoint: default run prints the transcript and exactly the result lines"
+new_case entry-ready
+: >"$case_dir/model.bin"
+run_entry "$URL"
+rc=$?
+o="$case_dir/out"
+logs=("$o"/logs/yt-whisper-*.log(N))
+want="Working...
+
+TEXT
+text
+
+TEMP_FILES
+deleted
+
+READY_TEXT_FILE
+$o/transcripts/Test_Title-abc123.txt
+
+READY_SRT_FILE
+$o/transcripts/Test_Title-abc123.srt
+
+READY_LOG_FILE
+${logs[1]-}"
+if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
+elif (( ${#logs} != 1 )); then bad "logs: ${logs[*]}"
+elif [[ "$(<$case_dir/stdout)" != "$want" ]]; then bad "stdout: $(<$case_dir/stdout)"
+elif [[ -n "$(cd "$o" && find audio wav -type f)" ]]; then bad "temp files left"
+elif [[ ! -f "$o/transcripts/Test_Title-abc123.srt" ]]; then bad "no srt"
+else ok; fi
+
+current="entrypoint: YT_WHISPER_KEEP_TEMP=1 keeps the audio and WAV"
+new_case entry-keep-temp
+: >"$case_dir/model.bin"
+YT_WHISPER_KEEP_TEMP=1 run_entry "$URL"
+rc=$?
+o="$case_dir/out"
+if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
+elif [[ "$(sed -n '/^TEMP_FILES$/,/^READY_TEXT_FILE$/p' "$case_dir/stdout")" != "TEMP_FILES
+kept
+
+AUDIO_FILE
+$o/audio/Test_Title-abc123.m4a
+
+WAV_FILE
+$o/wav/Test_Title-abc123.wav
+
+READY_TEXT_FILE" ]]; then bad "stdout: $(<$case_dir/stdout)"
+elif [[ ! -f "$o/audio/Test_Title-abc123.m4a" || ! -f "$o/wav/Test_Title-abc123.wav" ]]; then bad "files not kept"
+else ok; fi
+
+current="entrypoint: usage errors exit 2, a missing model exits 1, both before yt-dlp"
+new_case entry-usage
+msg=""
+for args in "" "$URL extra"; do
+  : >"$case_dir/model.bin"
+  run_entry ${=args}
+  rc=$?
+  (( rc == 2 )) && grep -qx 'usage: yt-whisper URL' "$case_dir/stderr" || msg+="'$args': rc=$rc; "
+done
+rm -f -- "$case_dir/model.bin"
+run_entry "$URL"
+rc=$?
+(( rc == 1 )) && grep -qx "model not found: $case_dir/model.bin" "$case_dir/stderr" || msg+="no model: rc=$rc $(<$case_dir/stderr); "
+if [[ -n "$msg" ]]; then bad "$msg"
+elif [[ -s "$STUB_LOG" ]]; then bad "yt-dlp ran"
+else ok; fi
+
+current="entrypoint: a cookie file reaches yt-dlp as a copy that is removed afterwards"
+new_case entry-cookie
+: >"$case_dir/model.bin"
+print -r -- "# Netscape HTTP Cookie File" >"$case_dir/cookies.txt"
+YT_WHISPER_COOKIES="$case_dir/cookies.txt" run_entry "$URL"
+rc=$?
+jars=(${(f)"$(tr '\0' '\n' <"$STUB_LOG" | grep -A1 -x -- '--cookies' | grep -vx -- '--cookies' | grep -vx -- '--' | sort -u)"})
+if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
+elif (( $(grep -ac '^CALL' "$STUB_LOG") != 2 || ${#jars} != 1 )); then bad "cookie args: ${jars[*]}"
+elif [[ "${jars[1]}" == "$case_dir/cookies.txt" ]]; then bad "yt-dlp got the original file"
+elif [[ -e "${jars[1]}" ]]; then bad "copy left: ${jars[1]}"
+elif [[ "$(<$case_dir/cookies.txt)" != "# Netscape HTTP Cookie File" ]]; then bad "original changed"
+else ok; fi
+
+current="entrypoint: missing cookie file fails before any yt-dlp call"
+new_case entry-cookie-missing
+: >"$case_dir/model.bin"
+YT_WHISPER_COOKIES="$case_dir/nope.txt" run_entry "$URL"
+rc=$?
+if (( rc != 1 )); then bad "rc=$rc"
+elif ! grep -qx "cookie file not found: $case_dir/nope.txt" "$case_dir/stderr"; then bad "$(<$case_dir/stderr)"
+elif [[ -s "$STUB_LOG" ]]; then bad "yt-dlp ran"
+else ok; fi
+
+current="entrypoint: probe-only with a metadata language prints it and downloads nothing"
+new_case entry-probe-only-meta
+: >"$case_dir/model.bin"
+STUB_LANG=de YT_WHISPER_PROBE_ONLY=1 run_entry "$URL"
+rc=$?
+if (( rc != 0 )); then bad "rc=$rc $(<$case_dir/stderr)"
+elif [[ "$(sed -n '/^PROBE_ONLY$/,/^READY_LOG_FILE$/p' "$case_dir/stdout")" != $'PROBE_ONLY\nDETECTED_LANGUAGE_RAW=de\nDETECTED_LANGUAGE=de\nWHISPER_LANGUAGE=de\nLANGUAGE_SOURCE=metadata\n\nREADY_LOG_FILE' ]]; then bad "$(<$case_dir/stdout)"
+elif (( $(grep -ac '^CALL' "$STUB_LOG") != 1 )); then bad "yt-dlp calls: $(tr '\0' ' ' <"$STUB_LOG")"
+elif [[ -s "$STUB_WHISPER_LOG" ]]; then bad "whisper ran"
+else ok; fi
+
+current="build.sh: an unknown backend is a usage error with no build"
+new_case build-usage
+PATH="$stubs/build:$PATH" "$ROOT_DIR/scripts/build.sh" gpu >"$case_dir/stdout" 2>"$case_dir/stderr"
+rc=$?
+if (( rc != 1 )); then bad "rc=$rc"
+elif ! grep -q '^usage: ' "$case_dir/stderr"; then bad "$(<$case_dir/stderr)"
+elif [[ -s "$STUB_DOCKER_LOG" ]]; then bad "docker ran: $(<$STUB_DOCKER_LOG)"
+else ok; fi
 
 current="images: both Dockerfiles run as nobody with a writable yt-dlp cache"
 msg=""
