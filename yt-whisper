@@ -232,6 +232,19 @@ done
 
 mkdir -p "$audio_dir" "$wav_dir" "$transcript_dir" "$log_dir" || exit 1
 
+if [ -n "${YT_WHISPER_COOKIES:-}" ]; then
+  if [ ! -f "$YT_WHISPER_COOKIES" ]; then
+    printf 'cookie file not found: %s\n' "$YT_WHISPER_COOKIES" >&2
+    exit 1
+  fi
+  yt_dlp_cookies_file="$(mktemp -t yt-whisper-cookies.XXXXXX.txt)" || exit 1
+  cp -- "$YT_WHISPER_COOKIES" "$yt_dlp_cookies_file" || exit 1
+  chmod 600 "$yt_dlp_cookies_file" 2>/dev/null || true
+fi
+
+printf 'Working...\n'
+
+# The log is created here, at its first line, so an earlier exit leaves none.
 # Runs that share the output dir and start in the same second each get a log
 # of their own: noclobber creates the file only if it is new, and a taken
 # name moves on to -1, -2, ...
@@ -244,18 +257,6 @@ until (set -C; : >"$log_file") 2>/dev/null; do
   fi
   log_file="$log_dir/yt-whisper-$ts-$n.log"
 done
-
-if [ -n "${YT_WHISPER_COOKIES:-}" ]; then
-  if [ ! -f "$YT_WHISPER_COOKIES" ]; then
-    printf 'cookie file not found: %s\n' "$YT_WHISPER_COOKIES" >&2
-    exit 1
-  fi
-  yt_dlp_cookies_file="$(mktemp -t yt-whisper-cookies.XXXXXX.txt)" || exit 1
-  cp -- "$YT_WHISPER_COOKIES" "$yt_dlp_cookies_file" || exit 1
-  chmod 600 "$yt_dlp_cookies_file" 2>/dev/null || true
-fi
-
-printf 'Working...\n'
 
 {
   printf 'URL=%s\n' "$url"

@@ -1132,7 +1132,7 @@ elif [[ -e "${jars[1]}" ]]; then bad "copy left: ${jars[1]}"
 elif [[ "$(<$case_dir/cookies.txt)" != "# Netscape HTTP Cookie File" ]]; then bad "original changed"
 else ok; fi
 
-current="entrypoint: missing cookie file fails before any yt-dlp call"
+current="entrypoint: missing cookie file fails before any yt-dlp call and writes no log"
 new_case entry-cookie-missing
 : >"$case_dir/model.bin"
 YT_WHISPER_COOKIES="$case_dir/nope.txt" run_entry "$URL"
@@ -1140,6 +1140,7 @@ rc=$?
 if (( rc != 1 )); then bad "rc=$rc"
 elif ! grep -qx "cookie file not found: $case_dir/nope.txt" "$case_dir/stderr"; then bad "$(<$case_dir/stderr)"
 elif [[ -s "$STUB_LOG" ]]; then bad "yt-dlp ran"
+elif [[ -n "$(ls -A "$case_dir/out/logs")" ]]; then bad "log left: $(ls -A "$case_dir/out/logs")"
 else ok; fi
 
 current="entrypoint: probe-only with a metadata language prints it and downloads nothing"
