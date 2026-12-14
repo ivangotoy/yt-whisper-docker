@@ -232,6 +232,19 @@ done
 
 mkdir -p "$audio_dir" "$wav_dir" "$transcript_dir" "$log_dir" || exit 1
 
+# Runs that share the output dir and start in the same second each get a log
+# of their own: noclobber creates the file only if it is new, and a taken
+# name moves on to -1, -2, ...
+n=0
+until (set -C; : >"$log_file") 2>/dev/null; do
+  n=$((n + 1))
+  if [ "$n" -gt 99 ]; then
+    printf 'cannot create a log in %s\n' "$log_dir" >&2
+    exit 1
+  fi
+  log_file="$log_dir/yt-whisper-$ts-$n.log"
+done
+
 if [ -n "${YT_WHISPER_COOKIES:-}" ]; then
   if [ ! -f "$YT_WHISPER_COOKIES" ]; then
     printf 'cookie file not found: %s\n' "$YT_WHISPER_COOKIES" >&2

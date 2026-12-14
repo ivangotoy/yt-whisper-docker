@@ -1451,6 +1451,25 @@ elif [[ "$(<$case_dir/stderr)" != "realpath stub: failed" ]]; then bad "went on:
 elif [[ -s "$STUB_LOG" || -s "$STUB_DOCKER_LOG" ]]; then bad "work done: $(<$case_dir/stderr)"
 else ok; fi
 
+current="entrypoint: two runs in the same second write separate logs"
+new_case entry-log-same-second
+: >"$case_dir/model.bin"
+mkdir -p "$case_dir/bin"
+print -r -- $'#!/bin/sh\necho 20310102-030405' >"$case_dir/bin/date"; chmod +x "$case_dir/bin/date"
+PATH="$case_dir/bin:$PATH" run_entry "$URL"
+rc=$?
+log1="$(tail -1 "$case_dir/stdout")"
+cp -- "$log1" "$case_dir/log1" 2>/dev/null
+PATH="$case_dir/bin:$PATH" STUB_LANG=de run_entry "$URL"
+rc2=$?
+log2="$(tail -1 "$case_dir/stdout")"
+o="$case_dir/out/logs"
+if (( rc != 0 || rc2 != 0 )); then bad "rc=$rc rc2=$rc2 $(<$case_dir/stderr)"
+elif [[ "$log1" != "$o/yt-whisper-20310102-030405.log" || "$log2" != "$o/yt-whisper-20310102-030405-1.log" ]]; then bad "logs: $log1 $log2"
+elif ! cmp -s "$log1" "$case_dir/log1"; then bad "the second run wrote into the first log"
+elif ! grep -qx 'DETECTED_LANGUAGE=de' "$log2"; then bad "second log: $(<$log2)"
+else ok; fi
+
 current="images: both Dockerfiles run as nobody with a writable yt-dlp cache"
 msg=""
 for f in Dockerfile Dockerfile.nvidia; do
